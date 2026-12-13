@@ -434,6 +434,7 @@ func accept_turn():
 	successor.nick = room.nicks[room.my_slot]
 	successor.visual = room.visuals[room.my_slot]
 	successor.skin = room.skin
+	successor.bump = room.bump
 	successor.team_names = room.team_names.duplicate()
 	successor.failed.connect(transfer_failed)
 	successor.changed.connect(offer_room)
@@ -489,6 +490,7 @@ var nick_field: LineEdit
 var side_picker: OptionButton
 var model_picker: OptionButton
 var team_fields: Array[LineEdit] = []
+var bump_toggle: CheckButton
 var rosters: Array[Label] = []
 var displayed := ""
 
@@ -555,6 +557,14 @@ func lobby_page(hosting: bool):
 			entry.focus_exited.connect(save_names)
 		launch = button("Começar partida",room.start_game,true)
 		launch.disabled = true
+		bump_toggle = CheckButton.new()
+		bump_toggle.text = "Esbarrar nos jogadores"
+		bump_toggle.button_pressed = room.bump
+		bump_toggle.add_theme_font_size_override("font_size",17)
+		for st in ["normal","pressed","hover","hover_pressed","focus"]:
+			bump_toggle.add_theme_stylebox_override(st,style(INK))
+		bump_toggle.toggled.connect(func(active): room.set_bump(active))
+		panel.add_child(bump_toggle)
 	else:
 		transfer_label = title("",16,LIME)
 		accept_button = button("Assumir sala",accept_turn,true)
@@ -599,8 +609,10 @@ func refresh():
 		preview = null
 		backdrop()
 		displayed = ""
-	slots.text = "LOBBY   %d / %d   ·   %s" % [room.total,Room.MAX_PLAYERS,MODES[LIMITS.find(room.limit)]]
+	slots.text = "LOBBY   %d / %d   ·   %s   ·   %s" % [room.total,Room.MAX_PLAYERS,MODES[LIMITS.find(room.limit)],"Com esbarrão" if room.bump else "Sem esbarrão"]
 	if room.host:
+		if is_instance_valid(bump_toggle) and bump_toggle.button_pressed!=room.bump:
+			bump_toggle.set_pressed_no_signal(room.bump)
 		code.text = room.invite
 		copy_button.disabled = room.invite==""
 		launch.disabled = not room.balanced()
@@ -671,6 +683,7 @@ func play(total: int, seat: int, goals: int):
 	game.seat = seat
 	game.limit = goals
 	game.skin = room.skin if room else skin
+	game.bump = room.bump if room else true
 	game.room = room
 	game.leave_match.connect(home)
 	game.visuals = choices.duplicate()

@@ -48,6 +48,7 @@ var stride := [0.0,0.0]
 var pause_time := 0.0
 var finished := false
 var paused := false
+var bump := true
 var sound_hint: Label
 var board: Label
 var banner: Label
@@ -618,6 +619,7 @@ func _input(event):
 			banner.text = "PAUSA    •    ESC volta    /    R reinicia"
 
 func collide_players(moves: Array[Vector3]):
+	if not bump: return
 	for left in count:
 		for right in range(left+1,count):
 			resolve_pair(moves,left,right)
