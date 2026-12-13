@@ -10,7 +10,6 @@ var listener := TCPServer.new()
 var visual_count := preload("res://arena.gd").ROSTER.size()
 var visual := 0
 var visuals := []
-var guest_visuals := {}
 var guests: Array[WebSocketPeer] = []
 var waiting := {}
 var client: WebSocketPeer
@@ -40,6 +39,9 @@ static func private_address(ip: String) -> bool:
 
 func open_room(goals: int, online := true, bind_ip := "127.0.0.1"):
 	host = true
+	teams = [0]
+	nicks = [clean(nick,"P1")]
+	visuals = [visual]
 	limit = goals
 	secret = Crypto.new().generate_random_bytes(16).hex_encode()
 	if online or (bind_ip!="127.0.0.1" and not private_address(bind_ip)): bind_ip = "127.0.0.1"
@@ -115,21 +117,114 @@ func socket() -> WebSocketPeer:
 	peer.heartbeat_interval = 5
 	return peer
 
+var my_slot := 0
+var nick := ""
+var nicks := []
+var teams := []
+var team_names := ["Azul","Coral"]
+var ended := false
+
+static func clean(text: String, fallback: String) -> String:
+	var filtered := ""
+	for ch in text.strip_edges():
+		if ch.unicode_at(0)>=32 and ch.unicode_at(0)<0x2000:
+			filtered += ch
+	return fallback if filtered.strip_edges()=="" else filtered.left(14)
+
+func balanced() -> bool:
+	return total>=2 and teams.count(0) in [1,2] and teams.count(1) in [1,2]
+
+func send_lobby():
+	for i in guests.size():
+		var packet := [("play" if playing else "room"),i+1,limit,team_names,teams,nicks,visuals]
+		guests[i].send_text(JSON.stringify(packet))
+
 func lobby():
 	total = guests.size()+1
-	for peer in guests: peer.send_text("room %d %d" % [total,limit])
+	send_lobby()
 	changed.emit()
 
+func profile(text: String, side: int, model: int):
+	if playing or side not in [0,1] or model<0 or model>=visual_count: return
+	nick = clean(text,"P%d" % (my_slot+1))
+	visual = model
+	if host:
+		nicks[0] = nick
+		teams[0] = side
+		visuals[0] = model
+		lobby()
+	elif joined:
+		client.send_text(JSON.stringify(["edit",nick,side,model]))
+
+func rename_teams(blue: String, coral: String):
+	if not host or playing: return
+	team_names = [clean(blue,"Azul"),clean(coral,"Coral")]
+	lobby()
+
 func start_game():
-	if not host or playing or guests.is_empty(): return
+	if not host or playing or not balanced(): return
 	playing = true
-	visuals = [visual]
-	for peer in guests: visuals.append(guest_visuals[peer])
-	var lineup := ""
-	for id in visuals: lineup += "%02d" % id
-	for i in guests.size():
-		guests[i].send_text("play %d %d %d %s" % [total,limit,i+1,lineup])
+	ended = false
+	send_lobby()
 	started.emit(total,0,limit)
+
+func back_to_lobby():
+	if not playing or not ended: return
+	if not host:
+		client.send_text("return")
+		return
+	playing = false
+	ended = false
+	interrupted.emit()
+	lobby()
+
+func control_packet(text: String, slot: int):
+	if text=="ping": return
+	if host and text=="return":
+		back_to_lobby()
+		return
+	var msg = JSON.parse_string(text)
+	if not msg is Array: return
+	if host:
+		if playing or msg.size()!=4 or msg[0]!="edit" or not msg[1] is String: return
+		if not msg[2] is float or not msg[3] is float: return
+		if msg[2] not in [0.0,1.0] or msg[3]<0 or msg[3]>=visual_count: return
+		nicks[slot] = clean(msg[1],"P%d" % (slot+1))
+		teams[slot] = int(msg[2])
+		visuals[slot] = int(msg[3])
+		lobby()
+		return
+	if msg.size()!=7 or msg[0] not in ["room","play"]: return
+	for j in range(3,7):
+		if not msg[j] is Array: return
+	var count: int = msg[4].size()
+	if count<2 or count>4 or msg[5].size()!=count or msg[6].size()!=count or msg[3].size()!=2: return
+	if not msg[1] is float or msg[1]<1 or msg[1]>=count or msg[2] not in [1.0,3.0,5.0]: return
+	for k in count:
+		if msg[4][k] not in [0.0,1.0] or not msg[5][k] is String or not msg[6][k] is float: return
+		if msg[6][k]<0 or msg[6][k]>=visual_count: return
+	if not msg[3][0] is String or not msg[3][1] is String: return
+	my_slot = int(msg[1])
+	total = count
+	limit = int(msg[2])
+	team_names = [clean(msg[3][0],"Azul"),clean(msg[3][1],"Coral")]
+	teams = []
+	nicks = []
+	visuals = []
+	for i in total:
+		teams.append(int(msg[4][i]))
+		nicks.append(clean(msg[5][i],"P%d" % (i+1)))
+		visuals.append(int(msg[6][i]))
+	if msg[0]=="play" and not playing:
+		playing = true
+		ended = false
+		started.emit(total,my_slot,limit)
+	elif msg[0]=="room":
+		if playing:
+			playing = false
+			ended = false
+			interrupted.emit()
+		changed.emit()
 
 func send_values(data: PackedFloat32Array):
 	if not playing: return
@@ -156,9 +251,11 @@ func accept_guests():
 		elif peer.get_available_packet_count()>0:
 			var auth: PackedByteArray = peer.get_packet()
 			waiting.erase(peer)
-			if not playing and guests.size()<3 and auth.size()==34 and auth.slice(0,32)==secret.to_utf8_buffer():
-				var id := auth.slice(32).get_string_from_ascii().to_int()
-				guest_visuals[peer] = clampi(id,0,visual_count-1)
+			if not playing and guests.size()<3 and auth.size()>=35 and auth.size()<=100 and auth[34]==58 and auth.slice(0,32)==secret.to_utf8_buffer():
+				var id := auth.slice(32,34).get_string_from_ascii().to_int()
+				visuals.append(clampi(id,0,visual_count-1))
+				nicks.append(clean(auth.slice(35).get_string_from_utf8(),"P%d" % (total+1)))
+				teams.append(1 if teams.count(0)>teams.count(1) else 0)
 				guests.append(peer)
 				lobby()
 			else:
@@ -168,7 +265,7 @@ func poll_peer(peer: WebSocketPeer, seat: int):
 	peer.poll()
 	if peer.get_ready_state()!=WebSocketPeer.STATE_OPEN: return
 	if not host and not sent:
-		peer.send_text(secret+("%02d" % visual))
+		peer.send_text(secret+("%02d:" % visual)+nick)
 		sent = true
 	for j in mini(32,peer.get_available_packet_count()):
 		var packet := peer.get_packet()
@@ -176,27 +273,7 @@ func poll_peer(peer: WebSocketPeer, seat: int):
 			joined = true
 			deadline = Time.get_ticks_msec()+15000
 		if peer.was_string_packet():
-			if host or packet.size()>40: continue
-			var msg := packet.get_string_from_utf8().split(" ")
-			if msg.size()<3: continue
-			var count := msg[1].to_int()
-			var goals := msg[2].to_int()
-			if count<1 or count>4 or goals not in [1,3,5]: continue
-			total = count
-			limit = goals
-			if msg[0]=="play" and msg.size()==5 and not playing:
-				if msg[4].length()!=2*total or not msg[4].is_valid_int(): continue
-				visuals.clear()
-				for idx in total: visuals.append(clampi(msg[4].substr(2*idx,2).to_int(),0,visual_count-1))
-				var slot := msg[3].to_int()
-				if slot<=0 or slot>=total: continue
-				playing = true
-				started.emit(total,slot,limit)
-			elif msg[0]=="room":
-				if playing:
-					playing = false
-					interrupted.emit()
-				changed.emit()
+			if packet.size()<=1024: control_packet(packet.get_string_from_utf8(),seat)
 		elif playing and packet.size()<=1024 and packet.size()%4==0:
 			var values := packet.to_float32_array()
 			var valid := true
@@ -213,8 +290,9 @@ func _process(_dt):
 			var peer := guests[i]
 			poll_peer(peer,i+1)
 			if peer.get_ready_state()>=WebSocketPeer.STATE_CLOSING:
-				guest_visuals.erase(peer)
+				for values in [teams,nicks,visuals]: values.remove_at(i+1)
 				guests.remove_at(i)
+				total = guests.size()+1
 				if playing:
 					playing = false
 					interrupted.emit()

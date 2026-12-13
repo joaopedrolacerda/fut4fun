@@ -10,7 +10,7 @@ func click_shot(game, ticks: int, lob := false, aim := Vector3.RIGHT) -> Vector3
 	click.button_index = MOUSE_BUTTON_LEFT
 	click.position = Vector2(640,300)
 	click.pressed = true
-	click.shift_pressed = lob
+	click.ctrl_pressed = lob
 	game._input(click)
 	for tick in ticks: game._physics_process(1.0/120)
 	assert(game.cooldown[0]==0)
@@ -96,6 +96,14 @@ func run():
 	assert(game.find_children("*","Camera3D",true,false).size()==1)
 	assert(root.get_camera_3d()==game.cam)
 	assert(game.find_children("*","SubViewport",true,false).is_empty())
+	for tick in 360: game.sprint(0,true,1.0/120)
+	assert(game.energy[0]==0 and game.tired[0])
+	game.sprint(0,true,0.2)
+	assert(game.pace[0]==game.NORMAL and game.energy[0]==0)
+	for tick in 780: game.sprint(0,false,1.0/120)
+	assert(game.energy[0]==1 and not game.tired[0])
+	game.sprint(0,true,0.1)
+	assert(game.pace[0]>game.NORMAL)
 	test_collisions(game)
 	test_aim_camera(game)
 	game.touch(0,Vector3.ZERO,1.0,false)

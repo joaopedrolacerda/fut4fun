@@ -10,18 +10,18 @@ Extraia o ZIP em uma pasta com permissão de gravação e abra `Fut4Fun.exe`. Ma
 
 Escolha seu personagem no Vestiário. No menu, clique no modo para alternar entre Clássico (5 gols), Partida rápida (3 gols) e Gol de ouro (1 gol).
 
-- **WASD** movimenta o jogador. Segure o botão esquerdo do mouse para carregar a força, mire e solte para chutar. Segure **Shift** ao soltar para levantar a bola.
-- **Setas** e **Enter** controlam o segundo jogador no teclado compartilhado.
+- **WASD** movimenta o jogador. Segure o botão esquerdo do mouse para carregar a força, mire e solte para chutar. Use **Shift** para acelerar enquanto houver energia. Segure **Ctrl** ao soltar para levantar a bola.
+- **Setas** e **Enter** controlam o segundo jogador no teclado compartilhado. Ele acelera com **0 do teclado numérico**.
 - **M** ativa ou silencia a torcida. **F1** volta ao menu e encerra a sala se você for o anfitrião.
 
 ## Jogar em rede
 
 Todos devem usar a mesma versão. Em **Criar sala**, escolha **Mesma rede** para jogar na rede local ou **Abrir sala com Cloudflare** para jogar pela internet. Para a segunda opção, o anfitrião precisa do [cloudflared](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/).
 
-Compartilhe o convite em particular. Os convidados devem colar o texto completo em **Entrar com convite**. Com dois a quatro participantes, o anfitrião pode iniciar a partida. Os times são definidos pela ordem de entrada.
+Compartilhe o convite em particular. Os convidados devem colar o texto completo em **Entrar com convite**. Com dois a quatro participantes, o anfitrião pode iniciar a partida. No lobby, escolha seu apelido, time e personagem. O anfitrião pode renomear os times. Cada lado precisa ter um ou dois jogadores. Ao final da partida, **Voltar ao lobby** reúne todos na mesma sala e mantém o convite.
 
 ## Projeto
 
 Importe `project.godot` no Godot 4.7.2 e pressione **F5**. Consulte as [instruções de exportação e publicação](PUBLICAR.md) para gerar o pacote do Windows.
 
-Para rodar os testes, use `godot --headless --script teste.gd` e repita com `teste_menu.gd`, `teste_sala.gd` e `teste_atualizacoes.gd`.
+Para rodar os testes, use `godot --headless --script teste.gd` e repita com `teste_menu.gd`, `teste_sala.gd`, `teste_lobby.gd` e `teste_atualizacoes.gd`.

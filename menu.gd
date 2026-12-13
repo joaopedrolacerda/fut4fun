@@ -34,6 +34,7 @@ func _ready():
 	updates.changed.connect(refresh_updates)
 	var prefs := ConfigFile.new()
 	if prefs.load("user://elenco.cfg")==OK:
+		nickname = Room.clean(str(prefs.get_value("perfil","apelido","")),"")
 		for i in 2:
 			choices[i] = clampi(int(prefs.get_value("visual",str(i),i)),0,Pitch.ROSTER.size()-1)
 	home(updates.confirm_start())
@@ -111,6 +112,7 @@ func select_model(id: int):
 
 func save_choices():
 	var prefs := ConfigFile.new()
+	prefs.set_value("perfil","apelido",nickname)
 	for i in 2: prefs.set_value("visual",str(i),choices[i])
 	prefs.save("user://elenco.cfg")
 	home()
@@ -179,6 +181,7 @@ func home(message := ""):
 	if is_instance_valid(room):
 		room.queue_free()
 		room = null
+		if is_instance_valid(preview): show_models()
 	page("JOGAR   /   Escolha uma partida")
 	if editing>=0:
 		editing = -1
@@ -276,6 +279,7 @@ func join_page():
 func connect_room(hosting: bool, address := "", online := true, bind_ip := "127.0.0.1"):
 	room = Room.new()
 	room.visual = choices[0]
+	room.nick = nickname
 	add_child(room)
 	room.changed.connect(refresh)
 	room.failed.connect(home)
@@ -286,10 +290,26 @@ func connect_room(hosting: bool, address := "", online := true, bind_ip := "127.
 	else: room.join_room(address)
 	if is_instance_valid(room) and hosting: refresh()
 
+var nickname := ""
+var nick_field: LineEdit
+var side_picker: OptionButton
+var model_picker: OptionButton
+var team_fields: Array[LineEdit] = []
+var rosters: Array[Label] = []
+var displayed := ""
+
+func picker() -> OptionButton:
+	var choice := OptionButton.new()
+	choice.custom_minimum_size.y = 42
+	choice.add_theme_font_size_override("font_size",18)
+	return choice
+
 func lobby_page(hosting: bool):
-	page("SALA   /   Até 4 jogadores")
-	slots = title("Conectando…",22)
-	status = title("Abrindo túnel…" if hosting else "Verificando convite…",17,Color("b6d2ff"))
+	page("LOBBY")
+	panel.add_theme_constant_override("separation",9)
+	panel.get_child(0).add_theme_font_size_override("font_size",38)
+	slots = panel.get_child(1)
+	status = title("Abrindo túnel…" if hosting else "Verificando convite…",16,Color("b6d2ff"))
 	if hosting:
 		code = field()
 		code.editable = false
@@ -297,19 +317,120 @@ func lobby_page(hosting: bool):
 		copy_button = button("Copiar convite",func():
 			DisplayServer.clipboard_set(room.invite)
 			copy_button.text = "Convite copiado")
+		copy_button.custom_minimum_size.y = 42
+	title("SEU APELIDO",15,LIME)
+	nick_field = field()
+	nick_field.max_length = 14
+	nick_field.placeholder_text = "Como quer ser chamado?"
+	nick_field.text = nickname
+	nick_field.text_submitted.connect(func(_v): save_profile())
+	nick_field.focus_exited.connect(save_profile)
+	var headers := HBoxContainer.new()
+	panel.add_child(headers)
+	for word in ["TIME","PERSONAGEM"]:
+		var heading := title(word,15,LIME)
+		heading.reparent(headers)
+		heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var row := HBoxContainer.new()
+	panel.add_child(row)
+	side_picker = picker()
+	model_picker = picker()
+	for option in [side_picker,model_picker]:
+		row.add_child(option)
+		option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		option.disabled = true
+	for name in Pitch.ROSTER: model_picker.add_item(name[0])
+	model_picker.select(choices[0])
+	side_picker.item_selected.connect(func(_idx): save_profile())
+	model_picker.item_selected.connect(func(_idx): save_profile())
+	team_fields.clear()
+	if hosting:
+		title("NOMES DOS TIMES",15,LIME)
+		var names := HBoxContainer.new()
+		panel.add_child(names)
+		for i in 2:
+			var entry := field()
+			entry.reparent(names)
+			entry.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			entry.max_length = 14
+			entry.text = room.team_names[i]
+			entry.placeholder_text = ["Azul","Coral"][i]
+			entry.add_theme_color_override("font_color",[Color("83caff"),Color("ff977d")][i])
+			team_fields.append(entry)
+			entry.text_submitted.connect(func(_v): save_names())
+			entry.focus_exited.connect(save_names)
 		launch = button("Começar partida",room.start_game,true)
-	title("Times por ordem de entrada\nP1 e P3  •  Azul     /     P2 e P4  •  Coral",17)
+		launch.disabled = true
 	button("Fechar sala" if hosting else "Sair da sala",home)
+	rosters.clear()
+	for i in 2:
+		var roster := Label.new()
+		layer.add_child(roster)
+		roster.position = Vector2(552+i*350,590)
+		roster.size = Vector2(334,150)
+		roster.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		roster.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		roster.add_theme_font_size_override("font_size",18)
+		roster.add_theme_color_override("font_color",[Color("83caff"),Color("ff977d")][i])
+		roster.add_theme_stylebox_override("normal",style(INK))
+		rosters.append(roster)
+	displayed = ""
+	if hosting: slots.text = "LOBBY   /   Criando sala"
+	else: slots.text = "LOBBY   /   Conectando"
+
+func save_names():
+	if not room or room.playing or not room.host or team_fields.size()!=2: return
+	room.rename_teams(team_fields[0].text,team_fields[1].text)
+
+func save_profile():
+	if not room or room.playing or room.teams.is_empty() or side_picker.selected<0: return
+	nickname = Room.clean(nick_field.text,"")
+	choices[0] = model_picker.selected
+	room.profile(nickname,side_picker.selected,choices[0])
+	var prefs := ConfigFile.new()
+	prefs.load("user://elenco.cfg")
+	prefs.set_value("perfil","apelido",nickname)
+	prefs.set_value("visual","0",choices[0])
+	prefs.save("user://elenco.cfg")
 
 func refresh():
-	if not is_instance_valid(room) or room.playing: return
-	slots.text = "%d / 4   ·   %s" % [room.total,MODES[LIMITS.find(room.limit)]]
+	if not is_instance_valid(room) or room.playing or room.teams.is_empty(): return
+	slots.text = "LOBBY   %d / 4   ·   %s" % [room.total,MODES[LIMITS.find(room.limit)]]
 	if room.host:
 		code.text = room.invite
 		copy_button.disabled = room.invite==""
-		launch.disabled = room.total<2
-		if room.invite!="": status.text = "Envie o convite aos amigos. Comece com 2, 3 ou 4 jogadores."
+		launch.disabled = not room.balanced()
+		if room.invite!="": status.text = "Envie o convite aos amigos." if room.total<2 else "Escolha os times e inicie a partida."
 	else: status.text = "Aguardando o anfitrião iniciar a partida."
+	if room.total>=2 and not room.balanced(): status.text = "Forme dois times com 1 ou 2 jogadores cada."
+	var me := room.my_slot
+	var team: int = room.teams[me]
+	var model: int = room.visuals[me]
+	if not nick_field.has_focus(): nick_field.text = room.nicks[me]
+	side_picker.clear()
+	for i in 2:
+		side_picker.add_item(room.team_names[i])
+		var names := PackedStringArray()
+		for k in room.total:
+			if room.teams[k]==i:
+				names.append(room.nicks[k]+("  •  você" if k==me else ""))
+		rosters[i].text = room.team_names[i].to_upper()+"   "+str(names.size())+"/2\n"+("\n".join(names) if names.size()>0 else "Vaga livre")
+		if room.host and not team_fields[i].has_focus(): team_fields[i].text = room.team_names[i]
+	side_picker.select(team)
+	model_picker.select(model)
+	side_picker.disabled = false
+	model_picker.disabled = false
+	var key := "%d-%d" % [team,model]
+	if displayed==key: return
+	displayed = key
+	for old in models:
+		if is_instance_valid(old): old.queue_free()
+	models.clear()
+	ball_preview.hide()
+	var player := preview.athlete(team,model)
+	models.append(player)
+	player.position = Vector3(0.26,0.28,-2.18)
+	player.look_at(Vector3(5,0.28,0))
 
 func interrupted():
 	if is_instance_valid(game): game.queue_free()
@@ -327,6 +448,7 @@ func play(total: int, seat: int, goals: int):
 	game.seat = seat
 	game.limit = goals
 	game.room = room
+	game.leave_match.connect(home)
 	game.visuals = choices.duplicate()
 	add_child(game)
 	game.cam.current = true

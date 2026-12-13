@@ -1,5 +1,17 @@
 extends "res://arena.gd"
 
+signal leave_match
+var teams := [0,1,0,1]
+var team_names := ["Azul","Coral"]
+var return_button: Button
+const NORMAL := 7.8
+const FAST := 11.4
+var pace := [NORMAL,NORMAL,NORMAL,NORMAL]
+var energy := [1.0,1.0,1.0,1.0]
+var tired := [false,false,false,false]
+var rest := [0.0,0.0,0.0,0.0]
+var sprint_input := [false,false,false,false]
+var meters: Array[ProgressBar] = []
 var count := 2
 var visuals := [0,1,2,3]
 var seat := 0
@@ -77,7 +89,7 @@ func setup_view(layer: CanvasLayer):
 		bar.show_percentage = false
 		for key in ["background","fill"]:
 			var style := StyleBoxFlat.new()
-			style.bg_color = DARK if key=="background" else KITS[i%2]
+			style.bg_color = DARK if key=="background" else KITS[teams[i]]
 			style.set_corner_radius_all(6)
 			bar.add_theme_stylebox_override(key,style)
 		layer.add_child(bar)
@@ -99,7 +111,7 @@ func follow(dt: float, snap := false):
 	var pointer := (cursor/get_viewport().get_visible_rect().size*2-Vector2.ONE).clamp(-Vector2.ONE,Vector2.ONE)
 	look_offset = look_offset.lerp(pointer if mouse_down else Vector2.ZERO,blend)
 	var focus := aim_blend*(1-zoom)
-	var goal_dir := Vector3((HALF_LENGTH if seat%2==0 else -HALF_LENGTH)-p.x,0,-p.z).normalized()
+	var goal_dir := Vector3((HALF_LENGTH if teams[seat]==0 else -HALF_LENGTH)-p.x,0,-p.z).normalized()
 	var target := view_direction
 	if distance>2.8:
 		target = offset.normalized()
@@ -128,7 +140,7 @@ func release_power(i: int, pressed: bool, dt: float) -> float:
 	if i>=gauges.size() or (room and i!=seat): return power
 	gauges[i].value = charge[i]
 	var fill := gauges[i].get_theme_stylebox("fill") as StyleBoxFlat
-	fill.bg_color = KITS[i%2].lerp(Color("ffe153"),smoothstep(0.45,0.9,charge[i]))
+	fill.bg_color = KITS[teams[i]].lerp(Color("ffe153"),smoothstep(0.45,0.9,charge[i]))
 	hints[i].text = "FORÇA   %d%%   •   Solte para chutar" % roundi(charge[i]*100) if pressed else HINTS[0 if room else i]
 	return power
 
@@ -149,16 +161,20 @@ func caption(layer: CanvasLayer, pos: Vector2, size: Vector2, words: String, tin
 	return label
 
 func _ready():
+	if room:
+		teams = room.teams.duplicate()
+		team_names = room.team_names.duplicate()
 	add_child(impacts)
 	build()
 	for values in [facing,cooldown,down,slide,stride,charge,held,pending,windup,high,running,last_power]:
 		while values.size()<count: values.append(values[0])
 	for i in count:
-		var player := athlete(i%2,room.visuals[i] if room else visuals[i])
+		var player := athlete(teams[i],room.visuals[i] if room else visuals[i])
 		players.append(player)
 		if room:
 			var tag := Label3D.new()
-			tag.text = "P%d" % (i+1)
+			tag.text = room.nicks[i]
+			tag.modulate = Color("96daff") if teams[i]==0 else Color("ffb098")
 			tag.position.y = 2.55
 			tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 			tag.pixel_size = 0.012
@@ -172,9 +188,9 @@ func _ready():
 	sound_hint = caption(layer,Vector2(1070,22),Vector2(190,42),"M  •  Silenciar torcida",WHITE,16)
 	layer.add_child(reticle)
 	reticle.hide()
-	caption(layer,Vector2(20,22),Vector2(100,42),"AZUL",Color("76c5ff"),21)
-	board = caption(layer,Vector2(126,17),Vector2(112,52),"",WHITE,27)
-	caption(layer,Vector2(244,22),Vector2(100,42),"CORAL",Color("ff8772"),21)
+	caption(layer,Vector2(20,22),Vector2(206,42),team_names[0],Color("76c5ff"),17)
+	board = caption(layer,Vector2(232,17),Vector2(112,52),"",WHITE,27)
+	caption(layer,Vector2(350,22),Vector2(206,42),team_names[1],Color("ff8772"),17)
 	for i in count:
 		hints.append(caption(layer,Vector2(125+i*642,710),Vector2(388,46),HINTS[0 if room else i],WHITE,18))
 	if room or count==1:
@@ -184,19 +200,69 @@ func _ready():
 			hints[i].position.x = 446
 			gauges[i].position.x = 446
 	var mode := "Treino livre" if limit==0 else ("Gol de ouro" if limit==1 else "Até %d gols" % limit)
-	if room: mode += "   •   P%d" % (seat+1)
-	caption(layer,Vector2(400,22),Vector2(285,42),mode+"   •   F1 menu",WHITE,16)
-	banner = caption(layer,Vector2(390,322),Vector2(500,85),"",WHITE,26)
+	if room: mode += "   •   "+room.nicks[seat]
+	caption(layer,Vector2(581,22),Vector2(330,42),mode+"   •   F1 menu",WHITE,16)
+	banner = caption(layer,Vector2(323,312),Vector2(634,85),"",WHITE,24)
+	return_button = Button.new()
+	layer.add_child(return_button)
+	return_button.position = Vector2(483,414)
+	return_button.size = Vector2(314,58)
+	return_button.text = "Voltar ao lobby" if room else "Voltar ao menu"
+	return_button.add_theme_font_size_override("font_size",22)
+	return_button.pressed.connect(func():
+		if not finished: return
+		if room: room.back_to_lobby()
+		else: leave_match.emit())
+	for i in count:
+		var meter := gauges[i].duplicate() as ProgressBar
+		layer.add_child(meter)
+		meters.append(meter)
+		meter.position = gauges[i].position+Vector2(0,-69)
+		meter.size.y = 10
+		var fill := StyleBoxFlat.new()
+		fill.set_corner_radius_all(5)
+		meter.add_theme_stylebox_override("fill",fill)
+		if meter.visible:
+			var hotkeys := "Shift  •  correr      Ctrl  •  chute alto" if i==0 or room else "0 numérico  •  correr     Ctrl  •  chute alto"
+			caption(layer,meter.position-Vector2(0,32),Vector2(388,30),hotkeys,WHITE,15)
 	kickoff()
 
+func show_energy(i: int):
+	meters[i].value = energy[i]
+	var fill := meters[i].get_theme_stylebox("fill") as StyleBoxFlat
+	fill.bg_color = Color("ff885a") if tired[i] else Color("baff59")
+
+func sprint(i: int, wanted: bool, dt: float):
+	var active: bool = wanted and not tired[i] and energy[i]>0
+	pace[i] = FAST if active else NORMAL
+	if active:
+		energy[i] = maxf(0,energy[i]-dt/3.0)
+		rest[i] = 1.2
+		if energy[i]<=0.0001:
+			tired[i] = true
+			energy[i] = 0.0
+	elif rest[i]>0:
+		rest[i] -= dt
+	else:
+		energy[i] = minf(1,energy[i]+dt/5.0)
+		if energy[i]>=0.3: tired[i] = false
+	show_energy(i)
+
 func kickoff():
+	return_button.hide()
+	if room: room.ended = false
 	pair_locks.clear()
 	cancel_input()
 	velocity = Vector3.ZERO
 	ball.position = Vector3(0,R,0)
 	for i in count:
-		facing[i] = Vector3.RIGHT if i%2==0 else Vector3.LEFT
-		players[i].position = -facing[i]*9+Vector3.BACK*(0 if count<=2 else (-4 if i<2 else 4))
+		facing[i] = Vector3.RIGHT if teams[i]==0 else Vector3.LEFT
+		pace[i] = NORMAL
+		energy[i] = 1.0
+		tired[i] = false
+		rest[i] = 0.0
+		show_energy(i)
+		players[i].position = -facing[i]*9+Vector3.BACK*(0 if teams.slice(0,count).count(teams[i])==1 else (-4 if teams.find(teams[i])==i else 4))
 		players[i].look_at(Vector3.ZERO)
 		cooldown[i] = 0.0
 		running[i] = 0.0
@@ -253,7 +319,7 @@ func shot_input(i: int, dt: float) -> float:
 	var released := release_power(i,pressed,dt)
 	if released>=0 and (not room or i==0) and cooldown[i]<=0 and pending[i]<0:
 		pending[i] = released
-		high[i] = mouse_high if i==0 else Input.is_key_pressed(KEY_SHIFT)
+		high[i] = mouse_high if i==0 else Input.is_key_pressed(KEY_CTRL)
 		windup[i] = SWING
 	if pending[i]>=0:
 		windup[i] -= dt
@@ -268,7 +334,7 @@ func animate(i: int, speed: float, dt: float):
 	var torso := body.get_node("Torso") as Node3D
 	running[i] = move_toward(running[i],speed,dt*9)
 	var run: float = running[i]
-	stride[i] += dt*15.5*run
+	stride[i] += dt*15.5*run*(pace[i]/NORMAL)
 	var step := sin(float(stride[i]))*run
 	var prep: float = charge[i] if held[i] else 0.0
 	var blend := 0.0
@@ -312,7 +378,7 @@ func _input(event):
 			shot_direction = aim_direction(cursor)
 			reticle.hide()
 			mouse_released = true
-			mouse_high = event.shift_pressed
+			mouse_high = event.ctrl_pressed
 		mouse_down = event.pressed
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_M:
@@ -343,8 +409,8 @@ func resolve_pair(moves: Array[Vector3], left: int, right: int):
 	var pair := Vector2i(left,right)
 	if pair_locks.get(pair,0.0)>0 or down[left]>0 or down[right]>0: return
 	# Só a velocidade de aproximação conta, não a corrida paralela.
-	var a: float = moves[left].dot(normal)*7.8*running[left]
-	var b: float = -moves[right].dot(normal)*7.8*running[right]
+	var a: float = moves[left].dot(normal)*pace[left]*running[left]
+	var b: float = -moves[right].dot(normal)*pace[right]*running[right]
 	var hit := a+b
 	if hit<5.8: return
 	if hit>=10.5:
@@ -401,6 +467,7 @@ func _physics_process(dt: float):
 	var moves: Array[Vector3] = []
 	for i in count:
 		if down[i]>0:
+			sprint(i,false,dt)
 			down[i] = maxf(0,down[i]-dt)
 			players[i].position += slide[i]*dt
 			slide[i] *= exp(-5.5*dt)
@@ -412,12 +479,15 @@ func _physics_process(dt: float):
 			if Time.get_ticks_msec()-last_input[i]<450: move = remote_moves[i]
 			else: remote_pressed[i] = false
 		else: move = movement(KEYS[i])
+		var fast := Input.is_physical_key_pressed(KEY_SHIFT if i==0 else KEY_KP_0)
+		if room and i>0: fast = sprint_input[i]
+		sprint(i,fast and move!=Vector3.ZERO,dt)
 		moves.append(move)
 		var p := players[i]
 		if move != Vector3.ZERO:
 			facing[i] = move
 			p.look_at(p.position+move)
-			p.position += move*dt*7.8
+			p.position += move*dt*pace[i]
 		cooldown[i] = maxf(0,cooldown[i]-dt)
 	collide_players(moves)
 	for i in count:
@@ -455,14 +525,14 @@ func touch(i: int, move: Vector3, power: float, lob: bool, direction := Vector3.
 	elif (held[i] or pending[i]>=0) and distance<1.35 and ball.position.y<0.85 and cooldown[i]<=0 and velocity.length()<13:
 		# Amortecer o toque enquanto o jogador escolhe a força.
 		var target: Vector3 = players[i].position+facing[i]*1.04+facing[i].cross(Vector3.UP)*0.17+Vector3.UP*R
-		velocity = move*7.8+(target-ball.position)*10
+		velocity = move*pace[i]+(target-ball.position)*10
 	elif distance < 0.96 and cooldown[i]<=0.08:
 		ball.position += normal*(0.96-distance)
-		var impact := (move*7.8-velocity).dot(normal)
+		var impact: float = (move*pace[i]-velocity).dot(normal)
 		if impact>0:
 			velocity += normal*impact*1.22
 			if move.dot(normal)>0.55 and impact<12:
-				velocity = move*8.45+Vector3.UP*velocity.y
+				velocity = move*(pace[i]+0.65)+Vector3.UP*velocity.y
 
 func advance_ball(dt: float):
 	velocity.y -= 26*dt
@@ -505,7 +575,9 @@ func goal(i: int):
 	finished = limit>0 and score[i]>=limit
 	pause_time = 1.35
 	banner.show()
-	var team := "AZUL" if i==0 else "CORAL"
+	var team: String = team_names[i]
+	return_button.visible = finished
+	if room: room.ended = finished
 	banner.text = team+" VENCEU!   •   R reinicia" if finished else "GOL DO "+team+"!"
 
 func movement(keys: Array) -> Vector3:
@@ -523,7 +595,7 @@ func network_tick(dt: float):
 		var data := PackedFloat32Array([b.x,b.y,b.z,score[0],score[1],pause_time,int(finished),frame_id,frame_speed,int(frame_bar)])
 		for i in count:
 			var p := players[i]
-			data.append_array(PackedFloat32Array([p.position.x,p.position.z,p.rotation.y,running[i],down[i],cooldown[i],last_power[i],charge[i],windup[i],pending[i]]))
+			data.append_array(PackedFloat32Array([p.position.x,p.position.z,p.rotation.y,running[i],down[i],cooldown[i],last_power[i],charge[i],windup[i],pending[i],energy[i],pace[i],int(tired[i])]))
 		room.send_values(data)
 		return
 	var move := movement(KEYS[0])
@@ -537,7 +609,7 @@ func network_tick(dt: float):
 	mouse_released = false
 	if net_time>=1.0/30 or power>=0:
 		net_time = 0
-		room.send_values(PackedFloat32Array([move.x,move.z,int(mouse_down),power,shot_direction.x,shot_direction.z,int(mouse_high)]))
+		room.send_values(PackedFloat32Array([move.x,move.z,int(mouse_down),power,shot_direction.x,shot_direction.z,int(mouse_high),int(Input.is_physical_key_pressed(KEY_SHIFT))]))
 	if not snapshot.is_empty():
 		var alpha := 1-exp(-32*dt)
 		var next := Vector3(snapshot[0],snapshot[1],snapshot[2])
@@ -548,7 +620,7 @@ func network_tick(dt: float):
 			var axis := Vector3(shift.z,0,-shift.x)
 			if axis.length()>0.001: ball.global_rotate(axis.normalized(),axis.length()*alpha/R)
 		for i in count:
-			var idx := 10+i*10
+			var idx := 10+i*13
 			var p := players[i]
 			var target := Vector3(snapshot[idx],0,snapshot[idx+1])
 			p.position = target if p.position.distance_to(target)>3 else p.position.lerp(target,alpha)
@@ -562,9 +634,10 @@ func network_tick(dt: float):
 
 func receive_packet(slot: int, data: PackedFloat32Array):
 	if room.host:
-		if slot<1 or slot>=count or data.size()!=7 or down[slot]>0 or finished or pause_time>0: return
+		if slot<1 or slot>=count or data.size()!=8 or down[slot]>0 or finished or pause_time>0: return
 		remote_moves[slot] = Vector3(data[0],0,data[1]).limit_length()
 		remote_pressed[slot] = data[2]>0
+		sprint_input[slot] = data[7]>0
 		last_input[slot] = Time.get_ticks_msec()
 		if data[3]>=0 and cooldown[slot]<=0 and pending[slot]<0:
 			remote_aim[slot] = Vector3(data[4],0,data[5]).normalized()
@@ -572,7 +645,7 @@ func receive_packet(slot: int, data: PackedFloat32Array):
 			high[slot] = data[6]>0
 			windup[slot] = SWING
 		return
-	if data.size()!=10+count*10: return
+	if data.size()!=10+count*13: return
 	var new_score := [int(data[3]),int(data[4])]
 	if new_score[0]+new_score[1]>score[0]+score[1]: crowd.celebrate()
 	score = new_score
@@ -583,10 +656,12 @@ func receive_packet(slot: int, data: PackedFloat32Array):
 		frame_id = int(data[7])
 		impacts.hit_frame(data[8],data[9]>0)
 	banner.visible = finished or pause_time>0
-	if finished: banner.text = ("AZUL" if score[0]>score[1] else "CORAL")+" VENCEU!"
+	room.ended = finished
+	return_button.visible = finished
+	if finished: banner.text = team_names[0 if score[0]>score[1] else 1]+" VENCEU!"
 	elif pause_time>0: banner.text = "GOL!"
 	for i in count:
-		var idx := 10+i*10
+		var idx := 10+i*13
 		down[i] = clampf(data[idx+4],0,FALL_TIME)
 		if data[idx+5]>cooldown[i]+0.05: impacts.shoot(clampf(data[idx+6],0,1))
 		cooldown[i] = data[idx+5]
@@ -596,4 +671,8 @@ func receive_packet(slot: int, data: PackedFloat32Array):
 			held[i] = charge[i]>0
 		windup[i] = data[idx+8]
 		pending[i] = data[idx+9]
+		energy[i] = clampf(data[idx+10],0,1)
+		pace[i] = clampf(data[idx+11],NORMAL,FAST)
+		tired[i] = data[idx+12]>0
+		show_energy(i)
 	snapshot = data
