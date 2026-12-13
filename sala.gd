@@ -10,6 +10,7 @@ const PROTOCOL := "N"
 const MAX_PLAYERS := 8
 const CLOUDFLARED_URL := "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe"
 var skin := 0
+var skin_count := preload("res://arena.gd").SKINS.size()
 var bump := 0
 var listener := TCPServer.new()
 var visual_count := preload("res://arena.gd").ROSTER.size()
@@ -280,6 +281,11 @@ func set_bump(mode_id: int):
 	bump = mode_id
 	lobby()
 
+func set_skin(skin_id: int):
+	if not host or playing or skin_id<0 or skin_id>=skin_count: return
+	skin = skin_id
+	lobby()
+
 func start_game():
 	if not host or playing or not balanced(): return
 	playing = true
@@ -319,7 +325,7 @@ func control_packet(text: String, slot: int):
 		visuals[slot] = int(msg[3])
 		lobby()
 		return
-	if msg.size()!=10 or not msg[9] is float or msg[9] not in [0.0,1.0,2.0] or not msg[8] is float or msg[8]<-1 or msg[8]>=MAX_PLAYERS or msg[7] not in [0.0,1.0] or msg[0] not in ["room","play"]: return
+	if msg.size()!=10 or not msg[9] is float or msg[9] not in [0.0,1.0,2.0] or not msg[8] is float or msg[8]<-1 or msg[8]>=MAX_PLAYERS or not msg[7] is float or msg[7]<0 or msg[7]>=skin_count or msg[0] not in ["room","play"]: return
 	for j in range(3,7):
 		if not msg[j] is Array: return
 	var count: int = msg[4].size()

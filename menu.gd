@@ -222,41 +222,22 @@ func home(message := ""):
 	update_badge.reparent(layer)
 	update_badge.position = Vector2(866,30)
 	update_badge.size = Vector2(380,54)
-	var lock := CheckButton.new()
-	var prefs := ConfigFile.new()
-	prefs.load("user://mouse.cfg")
-	lock.button_pressed = prefs.get_value("mouse","confined",false)
-	lock.text = "Prender mouse ao jogar   ·   F2"
-	lock.add_theme_font_size_override("font_size",18)
-	for state in ["normal","pressed","hover","hover_pressed","focus"]:
-		lock.add_theme_stylebox_override(state,style(INK))
-	lock.position = Vector2(866,706)
-	lock.size = Vector2(380,50)
-	lock.toggled.connect(func(active):
-		prefs.set_value("mouse","confined",active)
-		prefs.save("user://mouse.cfg"))
-	layer.add_child(lock)
-	skin_button = button("Campo   ·   "+Pitch.SKINS[skin]+"    ›",cycle_skin)
-	skin_button.reparent(layer)
-	skin_button.position = Vector2(866,640)
-	skin_button.size = Vector2(380,54)
-	var sound_box := PanelContainer.new()
-	sound_box.position = Vector2(866,568)
-	sound_box.size = Vector2(380,62)
-	sound_box.add_theme_stylebox_override("panel",style(INK))
-	var sound_row := VBoxContainer.new()
-	sound_row.add_theme_constant_override("separation",4)
-	sound_box.add_child(sound_row)
-	var sound_label := Label.new()
-	sound_label.text = "Som   ·   %d%%" % roundi(volume*100)
-	sound_label.add_theme_font_size_override("font_size",16)
-	sound_label.add_theme_color_override("font_color",Pitch.WHITE)
-	sound_row.add_child(sound_label)
+	var settings_button := button("Configurações",settings_page)
+	settings_button.reparent(layer)
+	settings_button.position = Vector2(866,696)
+	settings_button.size = Vector2(380,54)
+	refresh_updates()
+
+func settings_page():
+	page("CONFIGURAÇÕES")
+	title("VOLUME DO SOM",15,LIME)
+	var sound_label := title("Som   ·   %d%%" % roundi(volume*100),18)
 	var slider := HSlider.new()
 	slider.min_value = 0.0
 	slider.max_value = 1.0
 	slider.step = 0.05
 	slider.value = volume
+	slider.custom_minimum_size.y = 32
 	slider.value_changed.connect(func(v: float):
 		volume = v
 		apply_volume(v)
@@ -264,9 +245,24 @@ func home(message := ""):
 		var ap := ConfigFile.new()
 		ap.set_value("audio","volume",v)
 		ap.save("user://audio.cfg"))
-	sound_row.add_child(slider)
-	layer.add_child(sound_box)
-	refresh_updates()
+	panel.add_child(slider)
+	var lock := CheckButton.new()
+	var prefs := ConfigFile.new()
+	prefs.load("user://mouse.cfg")
+	lock.button_pressed = prefs.get_value("mouse","confined",false)
+	lock.text = "Prender mouse ao jogar   ·   F2"
+	lock.custom_minimum_size.y = 48
+	lock.add_theme_font_size_override("font_size",18)
+	for state in ["normal","pressed","hover","hover_pressed","focus"]:
+		lock.add_theme_stylebox_override(state,style(INK))
+	lock.toggled.connect(func(active):
+		prefs.set_value("mouse","confined",active)
+		prefs.save("user://mouse.cfg"))
+	panel.add_child(lock)
+	title("CAMPO PADRÃO (LOCAL)",15,LIME)
+	skin_button = button("Campo   ·   "+Pitch.SKINS[skin]+"    ›",cycle_skin)
+	title("No modo online, o anfitrião escolhe o campo dentro do lobby para toda a sala.",15,Color("afc5df"))
+	button("Voltar",home)
 
 func apply_volume(v: float):
 	AudioServer.set_bus_volume_db(0,linear_to_db(maxf(v,0.0001)))
@@ -278,7 +274,8 @@ func cycle_skin():
 	prefs.load("user://elenco.cfg")
 	prefs.set_value("arena","skin",skin)
 	prefs.save("user://elenco.cfg")
-	skin_button.text = "Campo   ·   "+Pitch.SKINS[skin]+"    ›"
+	if is_instance_valid(skin_button):
+		skin_button.text = "Campo   ·   "+Pitch.SKINS[skin]+"    ›"
 	preview.queue_free()
 	preview = null
 	backdrop()
@@ -491,6 +488,8 @@ var nick_field: LineEdit
 var side_picker: OptionButton
 var model_picker: OptionButton
 var team_fields: Array[LineEdit] = []
+var skin_picker: OptionButton
+var skin_status: Label
 var bump_picker: OptionButton
 var bump_status: Label
 var rosters: Array[Label] = []
@@ -565,20 +564,45 @@ func lobby_page(hosting: bool):
 		pass_button = button("Passar a vez",pass_turn)
 		for item in [transfer_label,accept_button,pass_button]: item.hide()
 	exit_button = button("Sair da sala",home)
+	skin_picker = null
+	skin_status = null
 	bump_picker = null
 	bump_status = null
 	if hosting:
+		skin_picker = picker()
+		skin_picker.position = Vector2(552,504)
+		skin_picker.size = Vector2(334,48)
+		for sname in Pitch.SKINS: skin_picker.add_item("Campo   ·   "+sname)
+		skin_picker.select(room.skin)
+		skin_picker.item_selected.connect(func(idx):
+			skin = idx
+			var prefs := ConfigFile.new()
+			prefs.load("user://elenco.cfg")
+			prefs.set_value("arena","skin",idx)
+			prefs.save("user://elenco.cfg")
+			room.set_skin(idx))
+		layer.add_child(skin_picker)
 		bump_picker = picker()
-		bump_picker.position = Vector2(552,504)
-		bump_picker.size = Vector2(684,48)
+		bump_picker.position = Vector2(902,504)
+		bump_picker.size = Vector2(334,48)
 		for label in BUMP_MODES: bump_picker.add_item("Esbarrão   ·   "+label)
 		bump_picker.select(room.bump)
 		bump_picker.item_selected.connect(func(idx): room.set_bump(idx))
 		layer.add_child(bump_picker)
 	else:
+		skin_status = Label.new()
+		skin_status.position = Vector2(552,504)
+		skin_status.size = Vector2(334,48)
+		skin_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		skin_status.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		skin_status.add_theme_font_size_override("font_size",18)
+		skin_status.add_theme_color_override("font_color",Color("b6d2ff"))
+		skin_status.add_theme_stylebox_override("normal",style(INK))
+		skin_status.text = "Campo   ·   "+Pitch.SKINS[room.skin]
+		layer.add_child(skin_status)
 		bump_status = Label.new()
-		bump_status.position = Vector2(552,504)
-		bump_status.size = Vector2(684,48)
+		bump_status.position = Vector2(902,504)
+		bump_status.size = Vector2(334,48)
 		bump_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		bump_status.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		bump_status.add_theme_font_size_override("font_size",18)
@@ -626,6 +650,8 @@ func refresh():
 		displayed = ""
 	slots.text = "LOBBY   %d / %d   ·   %s" % [room.total,Room.MAX_PLAYERS,MODES[LIMITS.find(room.limit)]]
 	if room.host:
+		if is_instance_valid(skin_picker) and skin_picker.selected!=room.skin:
+			skin_picker.select(room.skin)
 		if is_instance_valid(bump_picker) and bump_picker.selected!=room.bump:
 			bump_picker.select(room.bump)
 		code.text = room.invite
@@ -636,6 +662,7 @@ func refresh():
 		else: status.text = "Abrindo túnel…"
 	else:
 		status.text = "Aguardando o anfitrião iniciar a partida."
+		if is_instance_valid(skin_status): skin_status.text = "Campo   ·   "+Pitch.SKINS[room.skin]
 		if is_instance_valid(bump_status): bump_status.text = "Esbarrão   ·   "+BUMP_MODES[room.bump]
 	if room.total>=2 and not room.balanced(): status.text = "Forme dois times com 1 a 4 jogadores cada."
 	var me := room.my_slot

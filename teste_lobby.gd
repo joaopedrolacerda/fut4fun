@@ -20,6 +20,12 @@ func run():
 	host.team_fields[0].text = "Falcões"
 	host.team_fields[1].text = "Meteoros"
 	host.save_names()
+	host.skin_picker.select(0)
+	host.skin_picker.item_selected.emit(0)
+	await create_timer(0.15).timeout
+	for m in menus: assert(m.room.skin==0 and m.preview.skin==0)
+	host.skin_picker.select(1)
+	host.skin_picker.item_selected.emit(1)
 	var visitor = menus[1]
 	var slot = visitor.room.my_slot
 	visitor.nick_field.text = "Zeca"

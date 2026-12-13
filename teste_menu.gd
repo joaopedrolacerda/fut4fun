@@ -15,6 +15,11 @@ func run():
 	menu.select_model(5)
 	menu.home()
 	await process_frame
+	menu.settings_page()
+	await process_frame
+	assert(menu.panel.get_child(0).text=="FUT4FUN" and menu.panel.get_child(1).text=="CONFIGURAÇÕES")
+	menu.home()
+	await process_frame
 	menu.panel.get_child(2).pressed.emit()
 	assert(menu.mode==1)
 	menu.panel.get_child(5).pressed.emit()
