@@ -12,6 +12,8 @@ var preview: Pitch
 var layer: CanvasLayer
 var panel: VBoxContainer
 var mode := 0
+var skin := 0
+var skin_button: Button
 var choices := [0,1]
 var models: Array[Node3D] = []
 var ball_preview: Node3D
@@ -30,10 +32,12 @@ var check_button: Button
 var back_button: Button
 
 func _ready():
+	get_tree().auto_accept_quit = false
 	add_child(updates)
 	updates.changed.connect(refresh_updates)
 	var prefs := ConfigFile.new()
 	if prefs.load("user://elenco.cfg")==OK:
+		skin = clampi(int(prefs.get_value("arena","skin",0)),0,Pitch.SKINS.size()-1)
 		nickname = Room.clean(str(prefs.get_value("perfil","apelido","")),"")
 		for i in 2:
 			choices[i] = clampi(int(prefs.get_value("visual",str(i),i)),0,Pitch.ROSTER.size()-1)
@@ -48,6 +52,7 @@ func backdrop():
 	if is_instance_valid(preview): return
 	preview = Pitch.new()
 	add_child(preview)
+	preview.skin = room.skin if room else skin
 	preview.build(false)
 	get_viewport().msaa_3d = Viewport.MSAA_2X
 
@@ -79,6 +84,13 @@ func show_models():
 			p.look_at(Vector3(5,0,0))
 
 func _process(dt):
+	if closing:
+		if bridges.is_empty():
+			get_tree().quit()
+			return
+		var secs := ceili((bridges.back().expires-Time.get_ticks_msec())/1000.0)
+		remaining.text = "O convite antigo continua ativo para os amigos. O jogo fecha em %d s." % secs
+		return
 	if editing>=0 and is_instance_valid(preview):
 		rotate_time += dt
 		models[editing].rotation.y = -2.01+0.51*sin(rotate_time*1.6)
@@ -112,6 +124,7 @@ func select_model(id: int):
 
 func save_choices():
 	var prefs := ConfigFile.new()
+	prefs.load("user://elenco.cfg")
 	prefs.set_value("perfil","apelido",nickname)
 	for i in 2: prefs.set_value("visual",str(i),choices[i])
 	prefs.save("user://elenco.cfg")
@@ -179,9 +192,10 @@ func home(message := ""):
 		game.queue_free()
 		game = null
 	if is_instance_valid(room):
-		room.queue_free()
-		room = null
-		if is_instance_valid(preview): show_models()
+		leave_room()
+		if is_instance_valid(preview):
+			preview.queue_free()
+			preview = null
 	page("JOGAR   /   Escolha uma partida")
 	if editing>=0:
 		editing = -1
@@ -195,8 +209,8 @@ func home(message := ""):
 	button("1 × 1   ·   Mesmo teclado",func(): play(2,0,LIMITS[mode]))
 	button("Treino livre   ·   Solo",func(): play(1,0,0))
 	button("Vestiário   ·   "+Pitch.ROSTER[choices[0]][0],choose_visual.bind(0))
-	button("Sair",get_tree().quit)
-	title(message if message!="" else "Clique no modo para mudar a regra.\nOnline para 2 a 4 jogadores.",16,Color("ffbb9d") if message!="" else Color("afc5df"))
+	button("Sair",request_exit)
+	title(message if message!="" else "Clique no modo para mudar a regra.\nOnline para 2 a 8 jogadores.",16,Color("ffbb9d") if message!="" else Color("afc5df"))
 
 	update_badge = button("",open_updates)
 	update_badge.reparent(layer)
@@ -216,7 +230,22 @@ func home(message := ""):
 		prefs.set_value("mouse","confined",active)
 		prefs.save("user://mouse.cfg"))
 	layer.add_child(lock)
+	skin_button = button("Campo   ·   "+Pitch.SKINS[skin]+"    ›",cycle_skin)
+	skin_button.reparent(layer)
+	skin_button.position = Vector2(866,640)
+	skin_button.size = Vector2(380,54)
 	refresh_updates()
+
+func cycle_skin():
+	skin = (skin+1)%Pitch.SKINS.size()
+	var prefs := ConfigFile.new()
+	prefs.load("user://elenco.cfg")
+	prefs.set_value("arena","skin",skin)
+	prefs.save("user://elenco.cfg")
+	skin_button.text = "Campo   ·   "+Pitch.SKINS[skin]+"    ›"
+	preview.queue_free()
+	preview = null
+	backdrop()
 
 func refresh_updates():
 	var available := updates.release_url!=""
@@ -262,7 +291,7 @@ func open_release():
 func host_page():
 	page("CRIAR SALA   /   "+MODES[mode])
 	title("Você será o anfitrião. Ao abrir a sala, o Cloudflare cria um túnel temporário para o jogo.",19)
-	title("Compartilhe o convite só com os amigos. Quem tiver a chave pode entrar até a partida começar. Mantenha o jogo aberto.",18,Color("b6d2ff"))
+	title("Compartilhe o convite só com os amigos. Quem tiver a chave pode entrar até a partida começar. Ao sair, o convite fica ativo por 3 minutos para a troca de dono.",18,Color("b6d2ff"))
 	button("Abrir sala com Cloudflare",func(): connect_room(true),true)
 	button("Mesma rede   ·   Sem Cloudflare",lan_page)
 	button("Voltar",home)
@@ -290,15 +319,131 @@ func join_page():
 	button("Voltar",home)
 	entry.grab_focus()
 
-func connect_room(hosting: bool, address := "", online := true, bind_ip := "127.0.0.1"):
-	room = Room.new()
-	room.visual = choices[0]
-	room.nick = nickname
-	add_child(room)
+var successor: Room
+var bridges: Array[Room] = []
+var closing := false
+var transfer_label: Label
+var accept_button: Button
+var pass_button: Button
+var exit_button: Button
+var remaining: Label
+
+func bind_room():
 	room.changed.connect(refresh)
 	room.failed.connect(home)
 	room.started.connect(play)
 	room.interrupted.connect(interrupted)
+	room.redirected.connect(move_room)
+
+func leave_room():
+	if is_instance_valid(successor):
+		successor.queue_free()
+		successor = null
+	if not is_instance_valid(room): return
+	var old := room
+	room = null
+	if old.host and old.invite!="" and not old.is_queued_for_deletion():
+		old.changed.disconnect(refresh)
+		old.failed.disconnect(home)
+		old.started.disconnect(play)
+		old.interrupted.disconnect(interrupted)
+		old.redirected.disconnect(move_room)
+		bridges.append(old)
+		old.tree_exited.connect(func(): bridges.erase(old))
+		old.retire()
+	else:
+		old.queue_free()
+
+func request_exit():
+	if updates.installing or closing: return
+	home()
+	if bridges.is_empty():
+		get_tree().quit()
+		return
+	closing = true
+	page("ENCERRANDO   /   Convite temporário")
+	remaining = title("",19)
+	button("Voltar ao menu",func():
+		closing = false
+		home())
+	button("Encerrar túneis e sair agora",get_tree().quit)
+
+func _notification(what):
+	if what==NOTIFICATION_WM_CLOSE_REQUEST and is_node_ready(): request_exit()
+
+func pass_turn():
+	room.client.send_text(JSON.stringify(["pass"]))
+	accept_button.hide()
+	pass_button.hide()
+
+func accept_turn():
+	if room.nominee!=room.my_slot or is_instance_valid(successor): return
+	var online := room.endpoint.begins_with("wss://")
+	var bind_ip := "127.0.0.1"
+	if not online and not room.endpoint.begins_with("ws://127."):
+		var addresses := Array(IP.get_local_addresses()).filter(func(ip): return Room.private_address(ip))
+		if addresses.is_empty():
+			pass_turn()
+			return
+		bind_ip = addresses[0]
+		for ip in addresses:
+			if room.endpoint.begins_with("ws://"+ip.get_slice(".",0)+"."+ip.get_slice(".",1)+"."+ip.get_slice(".",2)+"."):
+				bind_ip = ip
+				break
+	room.client.send_text(JSON.stringify(["accept"]))
+	accept_button.hide()
+	pass_button.hide()
+	status.text = "Abrindo a nova sala…"
+	successor = Room.new()
+	add_child(successor)
+	successor.nick = room.nicks[room.my_slot]
+	successor.visual = room.visuals[room.my_slot]
+	successor.skin = room.skin
+	successor.team_names = room.team_names.duplicate()
+	successor.failed.connect(transfer_failed)
+	successor.changed.connect(offer_room)
+	successor.open_room(room.limit,online,bind_ip)
+	if is_instance_valid(successor): offer_room()
+
+func transfer_failed(reason: String):
+	successor.queue_free()
+	successor = null
+	pass_turn()
+	transfer_label.text = reason
+
+func offer_room():
+	if successor.invite=="": return
+	successor.teams[0] = room.teams[room.my_slot]
+	room.client.send_text(JSON.stringify(["ready",successor.invite]))
+	successor.changed.disconnect(offer_room)
+
+func move_room(address: String):
+	var old := room
+	if is_instance_valid(successor) and successor.invite==address:
+		room = successor
+		successor = null
+		room.failed.disconnect(transfer_failed)
+		bind_room()
+		lobby_page(true)
+		refresh()
+	else:
+		if is_instance_valid(successor):
+			successor.queue_free()
+			successor = null
+		connect_room(false,address)
+		if is_instance_valid(room) and old.my_slot<old.teams.size():
+			room.nick = old.nicks[old.my_slot]
+			room.visual = old.visuals[old.my_slot]
+			room.restore_side = old.teams[old.my_slot]
+	old.queue_free()
+
+func connect_room(hosting: bool, address := "", online := true, bind_ip := "127.0.0.1"):
+	room = Room.new()
+	room.skin = skin
+	room.visual = choices[0]
+	room.nick = nickname
+	add_child(room)
+	bind_room()
 	lobby_page(hosting)
 	if hosting: room.open_room(LIMITS[mode],online,bind_ip)
 	else: room.join_room(address)
@@ -375,16 +520,21 @@ func lobby_page(hosting: bool):
 			entry.focus_exited.connect(save_names)
 		launch = button("Começar partida",room.start_game,true)
 		launch.disabled = true
-	button("Fechar sala" if hosting else "Sair da sala",home)
+	else:
+		transfer_label = title("",16,LIME)
+		accept_button = button("Assumir sala",accept_turn,true)
+		pass_button = button("Passar a vez",pass_turn)
+		for item in [transfer_label,accept_button,pass_button]: item.hide()
+	exit_button = button("Sair da sala",home)
 	rosters.clear()
 	for i in 2:
 		var roster := Label.new()
 		layer.add_child(roster)
-		roster.position = Vector2(552+i*350,590)
-		roster.size = Vector2(334,150)
+		roster.position = Vector2(552+i*350,568)
+		roster.size = Vector2(334,172)
 		roster.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		roster.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		roster.add_theme_font_size_override("font_size",18)
+		roster.add_theme_font_size_override("font_size",17)
 		roster.add_theme_color_override("font_color",[Color("83caff"),Color("ff977d")][i])
 		roster.add_theme_stylebox_override("normal",style(INK))
 		rosters.append(roster)
@@ -409,15 +559,36 @@ func save_profile():
 
 func refresh():
 	if not is_instance_valid(room) or room.playing or room.teams.is_empty(): return
-	slots.text = "LOBBY   %d / 4   ·   %s" % [room.total,MODES[LIMITS.find(room.limit)]]
+	if preview.skin!=room.skin:
+		preview.queue_free()
+		preview = null
+		backdrop()
+		displayed = ""
+	slots.text = "LOBBY   %d / %d   ·   %s" % [room.total,Room.MAX_PLAYERS,MODES[LIMITS.find(room.limit)]]
 	if room.host:
 		code.text = room.invite
 		copy_button.disabled = room.invite==""
 		launch.disabled = not room.balanced()
 		if room.invite!="": status.text = "Envie o convite aos amigos." if room.total<2 else "Escolha os times e inicie a partida."
 	else: status.text = "Aguardando o anfitrião iniciar a partida."
-	if room.total>=2 and not room.balanced(): status.text = "Forme dois times com 1 ou 2 jogadores cada."
+	if room.total>=2 and not room.balanced(): status.text = "Forme dois times com 1 a 4 jogadores cada."
 	var me := room.my_slot
+	if not room.host and room.nominee>=0:
+		var chosen := room.nominee==me
+		if not chosen and is_instance_valid(successor):
+			successor.queue_free()
+			successor = null
+		accept_button.visible = chosen and not is_instance_valid(successor)
+		pass_button.visible = accept_button.visible
+		transfer_label.show()
+		transfer_label.text = "O dono saiu. Aguardando outro jogador."
+		if room.nominee>0:
+			transfer_label.text = "Sorteado para assumir a sala  •  "+room.nicks[room.nominee]
+		accept_button.text = "Assumir e abrir túnel Cloudflare" if room.endpoint.begins_with("wss://") else "Assumir na rede local"
+		status.text = "Abra a sala ou passe a vez." if chosen else "Aguardando a transferência…"
+		if is_instance_valid(successor): status.text = "Abrindo a nova sala…"
+		slots.text = "TROCA DE DONO   ·   %d jogador(es)" % (room.total-1)
+		nick_field.editable = false
 	var team: int = room.teams[me]
 	var model: int = room.visuals[me]
 	if not nick_field.has_focus(): nick_field.text = room.nicks[me]
@@ -426,14 +597,15 @@ func refresh():
 		side_picker.add_item(room.team_names[i])
 		var names := PackedStringArray()
 		for k in room.total:
+			if k==0 and room.nominee>=0: continue
 			if room.teams[k]==i:
 				names.append(room.nicks[k]+("  •  você" if k==me else ""))
-		rosters[i].text = room.team_names[i].to_upper()+"   "+str(names.size())+"/2\n"+("\n".join(names) if names.size()>0 else "Vaga livre")
+		rosters[i].text = room.team_names[i].to_upper()+"   "+str(names.size())+"/4\n"+("\n".join(names) if names.size()>0 else "Vaga livre")
 		if room.host and not team_fields[i].has_focus(): team_fields[i].text = room.team_names[i]
 	side_picker.select(team)
 	model_picker.select(model)
-	side_picker.disabled = false
-	model_picker.disabled = false
+	side_picker.disabled = room.nominee>=0
+	model_picker.disabled = room.nominee>=0
 	var key := "%d-%d" % [team,model]
 	if displayed==key: return
 	displayed = key
@@ -461,6 +633,7 @@ func play(total: int, seat: int, goals: int):
 	game.count = total
 	game.seat = seat
 	game.limit = goals
+	game.skin = room.skin if room else skin
 	game.room = room
 	game.leave_match.connect(home)
 	game.visuals = choices.duplicate()
@@ -468,6 +641,6 @@ func play(total: int, seat: int, goals: int):
 	game.cam.current = true
 
 func _input(event):
-	if updates.installing: return
+	if updates.installing or closing: return
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_F1:
 		home()

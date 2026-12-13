@@ -99,7 +99,7 @@ func test_tackle(game):
 	game._input(click)
 	for tick in 28: game._physics_process(1.0/120)
 	assert(game.connected[0] and game.down[1]>0 and game.ball.position.x<0)
-	assert(game.energy[0]==0.75 and game.recharge[0]>4)
+	assert(game.energy[0]==0.8 and game.recharge[0]>4)
 	for tick in 55: game._physics_process(1.0/120)
 	assert(game.tackle[0]==0 and game.players[0].position.x<2.2)
 	game._input(click)
@@ -121,6 +121,38 @@ func test_tackle(game):
 	game.impacts.kick.stop()
 	game.kickoff()
 
+func test_jump(game):
+	game.kickoff()
+	var key := InputEventKey.new()
+	key.pressed = true
+	key.keycode = KEY_SPACE
+	game._input(key)
+	for tick in 38: game._physics_process(1.0/120)
+	assert(game.players[0].position.y>1 and game.energy[0]==1)
+	game._input(key)
+	game.begin_tackle(0,Vector3.RIGHT)
+	assert(game.tackle[0]==0)
+	game.players[1].position = Vector3(-8,0,0)
+	game.begin_tackle(1,Vector3.LEFT)
+	for tick in 15: game._physics_process(1.0/120)
+	assert(game.down[0]==0 and game.players[1].position.x<game.players[0].position.x)
+	game.ball.position = game.players[0].position+Vector3.RIGHT
+	game.ball.position.y = game.R
+	game.velocity = Vector3.ZERO
+	game.touch(0,Vector3.ZERO,1,false)
+	assert(game.velocity==Vector3.ZERO)
+	game.ball.position.y = 2.1
+	game.touch(0,Vector3.ZERO,1,false)
+	assert(game.velocity.x>0)
+	for tick in 27: game._physics_process(1.0/120)
+	assert(game.players[0].position.y==0)
+	game.kickoff()
+	key.keycode = KEY_KP_1
+	game._input(key)
+	game._physics_process(1.0/120)
+	assert(game.players[1].position.y>0 and game.players[0].position.y==0)
+	game.kickoff()
+
 func run():
 	var game = load("res://campo.tscn").instantiate()
 	root.add_child(game)
@@ -129,6 +161,8 @@ func run():
 	assert(root.get_camera_3d()==game.cam)
 	assert(game.find_children("*","SubViewport",true,false).is_empty())
 	for tick in 360: game.sprint(0,true,1.0/120)
+	assert(is_equal_approx(game.energy[0],0.5))
+	for tick in 360: game.sprint(0,true,1.0/120)
 	assert(game.energy[0]==0 and game.tired[0])
 	game.sprint(0,true,0.2)
 	assert(game.pace[0]==game.NORMAL and game.energy[0]==0)
@@ -136,6 +170,7 @@ func run():
 	assert(game.energy[0]==1 and not game.tired[0])
 	game.sprint(0,true,0.1)
 	assert(game.pace[0]>game.NORMAL)
+	test_jump(game)
 	test_tackle(game)
 	test_collisions(game)
 	test_aim_camera(game)
@@ -228,8 +263,19 @@ func run():
 	key.pressed = true
 	game._input(key)
 	assert(not game.finished and game.score==[0,0])
+	var ctrl := InputEventKey.new()
+	ctrl.keycode = KEY_CTRL
+	ctrl.pressed = true
+	assert(not game.player_cam)
+	game._input(ctrl)
+	assert(game.player_cam)
+	game.facing[0] = Vector3.BACK
+	game.follow(0.2,true)
+	assert(game.cam.position.z < game.players[0].position.z)
+	game._input(ctrl)
+	assert(not game.player_cam)
 	game.crowd.background.stop()
 	game.queue_free()
 	await create_timer(0.25).timeout
-	print("OK: carrinho, colisoes, chute, poste, travessao, torcida, som, mouse, corrida, contato, camera unica, carga, gols, chute alto, trave, vitoria e reinicio")
+	print("OK: pulo, carrinho, colisoes, chute, poste, travessao, torcida, som, mouse, corrida, contato, camera unica, carga, gols, chute alto, trave, vitoria e reinicio")
 	quit()

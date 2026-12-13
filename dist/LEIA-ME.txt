@@ -31,8 +31,9 @@ Ao fim da partida, clique em Voltar ao lobby para reunir todos na mesma sala com
 CONTROLES
 
 F2 prende ou solta o cursor na partida. Também é possível ativar Prender mouse ao jogar no menu. A opção fica salva neste computador.
-O botão direito dá um carrinho na direção do movimento. Se estiver parado, vale a direção do personagem. Custa 25% da energia e tem 4,5 segundos de recarga. P2 usa a tecla decimal do teclado numérico.
-WASD para movimentar. Segure Shift para acelerar por até 3 segundos. Após uma pausa de 1,2 segundo, a energia recarrega em 5 segundos. Segure o botão esquerdo do mouse e mova o cursor para mirar. Solte para chutar. Segure Ctrl ao soltar para levantar a bola.
+Espaço para pular e desviar de carrinhos ou chutar uma bola alta. O pulo não gasta energia. P2 usa 1 no teclado numérico.
+O botão direito dá um carrinho na direção do movimento. Se estiver parado, vale a direção do personagem. Custa 20% da energia e tem 4,5 segundos de recarga. P2 usa a tecla decimal do teclado numérico.
+WASD para movimentar. Segure Shift para acelerar por até 6 segundos. Após uma pausa de 1,2 segundo, a energia recarrega em 5 segundos. Segure o botão esquerdo do mouse e mova o cursor para mirar. Solte para chutar. Segure Ctrl ao soltar para levantar a bola.
 M liga ou desliga a torcida. F1 volta ao menu. R reinicia partidas locais e, para o anfitrião, inicia a revanche após o fim de uma partida online.
 No 1 contra 1 local o segundo jogador usa as setas, Enter e o zero do teclado numérico para correr. Esc pausa apenas jogos locais.
 Treino livre é individual e não termina por limite de gols.

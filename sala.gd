@@ -6,8 +6,9 @@ signal started(total: int, seat: int, limit: int)
 signal received(seat: int, values: PackedFloat32Array)
 signal interrupted
 
-# O formato com carrinhos usa 9 valores de entrada e 15 por jogador.
-const PROTOCOL := "T"
+const PROTOCOL := "N"
+const MAX_PLAYERS := 8
+var skin := 0
 var listener := TCPServer.new()
 var visual_count := preload("res://arena.gd").ROSTER.size()
 var visual := 0
@@ -87,9 +88,11 @@ func read_tunnel():
 		invite = "wss://"+found.get_string(1)+"#"+secret
 		changed.emit()
 
+const INVITE_PATTERN := "^(wss://[a-z0-9-]+[.]trycloudflare[.]com|ws://[0-9.]{7,15}:[0-9]{1,5})#([a-f0-9]{32})$"
+
 func join_room(code: String):
 	var pattern := RegEx.new()
-	pattern.compile("^(wss://[a-z0-9-]+[.]trycloudflare[.]com|ws://[0-9.]{7,15}:[0-9]{1,5})#([a-f0-9]{32})$")
+	pattern.compile(INVITE_PATTERN)
 	var parts := pattern.search(code.strip_edges())
 	if not parts:
 		failed.emit("Convite inválido. Cole o convite inteiro do Fut4Fun.")
@@ -134,11 +137,70 @@ static func clean(text: String, fallback: String) -> String:
 	return fallback if filtered.strip_edges()=="" else filtered.left(14)
 
 func balanced() -> bool:
-	return total>=2 and teams.count(0) in [1,2] and teams.count(1) in [1,2]
+	return total>=2 and teams.count(0)>=1 and teams.count(0)<=4 and teams.count(1)>=1 and teams.count(1)<=4
+
+# A sala antiga só encaminha convites durante a troca de anfitrião.
+const GRACE_MS := 180000
+signal redirected(code: String)
+var expires := 0
+var nominee := -1
+var candidate: WebSocketPeer
+var declined := {}
+var reply_until := 0
+var destination := ""
+var restore_side := -1
+
+func retire():
+	playing = false
+	ended = false
+	expires = Time.get_ticks_msec()+GRACE_MS
+	failed.connect(func(_reason): queue_free())
+	lobby()
+
+func elect():
+	if candidate and guests.has(candidate): return
+	candidate = null
+	var pool := guests.filter(func(peer): return not declined.has(peer))
+	if not pool.is_empty():
+		candidate = pool.pick_random()
+		reply_until = Time.get_ticks_msec()+30000
+	nominee = guests.find(candidate)+1 if candidate else 0
+
+func can_redirect(code: String) -> bool:
+	var source := invite if host else endpoint
+	if source.begins_with("wss://"):
+		return code.begins_with("wss://")
+	if source.begins_with("ws://127.0.0.1:"):
+		return code.begins_with("ws://127.0.0.1:")
+	return code.begins_with("ws://") and not code.begins_with("ws://127.")
+
+func transfer_request(msg: Array, slot: int):
+	if guests[slot-1]!=candidate or destination!="" or msg.is_empty(): return
+	match msg[0]:
+		"pass":
+			declined[candidate] = true
+			candidate = null
+			lobby()
+		"accept":
+			reply_until = Time.get_ticks_msec()+55000
+		"ready":
+			if msg.size()!=2 or not msg[1] is String or not can_redirect(msg[1]): return
+			var pattern := RegEx.new()
+			pattern.compile(INVITE_PATTERN)
+			if not pattern.search(msg[1]) or msg[1]==invite: return
+			destination = msg[1]
+			send_lobby()
 
 func send_lobby():
+	if expires and destination=="":
+		elect()
+		nominee = guests.find(candidate)+1 if candidate else 0
 	for i in guests.size():
-		var packet := [("play" if playing else "room"),i+1,limit,team_names,teams,nicks,visuals]
+		if guests[i].get_ready_state()!=WebSocketPeer.STATE_OPEN: continue
+		if destination!="":
+			guests[i].send_text(JSON.stringify(["redirect",destination]))
+			continue
+		var packet := [("play" if playing else "room"),i+1,limit,team_names,teams,nicks,visuals,skin,nominee]
 		guests[i].send_text(JSON.stringify(packet))
 
 func lobby():
@@ -187,6 +249,12 @@ func control_packet(text: String, slot: int):
 		return
 	var msg = JSON.parse_string(text)
 	if not msg is Array: return
+	if host and expires:
+		transfer_request(msg,slot)
+		return
+	if not host and msg.size()==2 and msg[0]=="redirect" and msg[1] is String:
+		if can_redirect(msg[1]): redirected.emit(msg[1])
+		return
 	if host:
 		if playing or msg.size()!=4 or msg[0]!="edit" or not msg[1] is String: return
 		if not msg[2] is float or not msg[3] is float: return
@@ -196,16 +264,18 @@ func control_packet(text: String, slot: int):
 		visuals[slot] = int(msg[3])
 		lobby()
 		return
-	if msg.size()!=7 or msg[0] not in ["room","play"]: return
+	if msg.size()!=9 or not msg[8] is float or msg[8]<-1 or msg[8]>=MAX_PLAYERS or msg[7] not in [0.0,1.0] or msg[0] not in ["room","play"]: return
 	for j in range(3,7):
 		if not msg[j] is Array: return
 	var count: int = msg[4].size()
-	if count<2 or count>4 or msg[5].size()!=count or msg[6].size()!=count or msg[3].size()!=2: return
+	if count<2 or count>MAX_PLAYERS or msg[5].size()!=count or msg[6].size()!=count or msg[3].size()!=2: return
 	if not msg[1] is float or msg[1]<1 or msg[1]>=count or msg[2] not in [1.0,3.0,5.0]: return
 	for k in count:
 		if msg[4][k] not in [0.0,1.0] or not msg[5][k] is String or not msg[6][k] is float: return
 		if msg[6][k]<0 or msg[6][k]>=visual_count: return
 	if not msg[3][0] is String or not msg[3][1] is String: return
+	nominee = int(msg[8])
+	skin = int(msg[7])
 	my_slot = int(msg[1])
 	total = count
 	limit = int(msg[2])
@@ -222,6 +292,9 @@ func control_packet(text: String, slot: int):
 		ended = false
 		started.emit(total,my_slot,limit)
 	elif msg[0]=="room":
+		if restore_side>=0:
+			profile(nick,restore_side,visual)
+			restore_side = -1
 		if playing:
 			playing = false
 			ended = false
@@ -240,7 +313,7 @@ func send_values(data: PackedFloat32Array):
 func accept_guests():
 	if listener.is_connection_available():
 		var tcp := listener.take_connection()
-		if playing or guests.size()>=3 or waiting.size()>=8:
+		if playing or guests.size()>=MAX_PLAYERS-1 or waiting.size()>=8:
 			tcp.disconnect_from_host()
 		else:
 			tcp.set_no_delay(true)
@@ -253,7 +326,7 @@ func accept_guests():
 		elif peer.get_available_packet_count()>0:
 			var auth: PackedByteArray = peer.get_packet()
 			waiting.erase(peer)
-			if not playing and guests.size()<3 and auth.size()>=35 and auth.size()<=100 and auth[34]==PROTOCOL.unicode_at(0) and auth.slice(0,32)==secret.to_utf8_buffer():
+			if not playing and guests.size()<MAX_PLAYERS-1 and auth.size()>=35 and auth.size()<=100 and auth[34]==PROTOCOL.unicode_at(0) and auth.slice(0,32)==secret.to_utf8_buffer():
 				var id := auth.slice(32,34).get_string_from_ascii().to_int()
 				visuals.append(clampi(id,0,visual_count-1))
 				nicks.append(clean(auth.slice(35).get_string_from_utf8(),"P%d" % (total+1)))
@@ -285,6 +358,14 @@ func poll_peer(peer: WebSocketPeer, seat: int):
 
 func _process(_dt):
 	if host:
+		if expires:
+			if Time.get_ticks_msec()>=expires:
+				queue_free()
+				return
+			if candidate and destination=="" and Time.get_ticks_msec()>=reply_until:
+				declined[candidate] = true
+				candidate = null
+				lobby()
 		read_tunnel()
 		if is_queued_for_deletion(): return
 		accept_guests()
@@ -293,6 +374,7 @@ func _process(_dt):
 			poll_peer(peer,i+1)
 			if peer.get_ready_state()>=WebSocketPeer.STATE_CLOSING:
 				for values in [teams,nicks,visuals]: values.remove_at(i+1)
+				declined.erase(peer)
 				guests.remove_at(i)
 				total = guests.size()+1
 				if playing:
@@ -301,7 +383,8 @@ func _process(_dt):
 				lobby()
 		if not playing and Time.get_ticks_msec()>last_ping+4000:
 			last_ping = Time.get_ticks_msec()
-			for peer in guests: peer.send_text("ping")
+			for peer in guests:
+				if peer.get_ready_state()==WebSocketPeer.STATE_OPEN: peer.send_text("ping")
 	elif client:
 		poll_peer(client,0)
 		if not joined and client.get_ready_state()>=WebSocketPeer.STATE_CLOSING and Time.get_ticks_msec()<deadline:

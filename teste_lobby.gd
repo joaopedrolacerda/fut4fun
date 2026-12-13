@@ -10,6 +10,7 @@ func run():
 		root.add_child(menu)
 		menus.append(menu)
 		menu.mode = 2
+		menu.skin = 1 if i==0 else 0
 		menu.nickname = "Teste%d" % i
 		menu.connect_room(i==0,"" if i==0 else menus[0].room.invite,false)
 	var host = menus[0]
@@ -42,7 +43,36 @@ func run():
 	await create_timer(0.4).timeout
 	for m in menus:
 		assert(m.game.score==[0,0] and not m.game.return_button.visible)
+		assert(m.game.skin==1)
+	host.home()
+	await create_timer(0.35).timeout
+	assert(host.bridges.size()==1 and host.bridges[0].expires>Time.get_ticks_msec()+179000)
+	var others := menus.slice(1)
+	for m in others: assert(m.game==null and m.room.nominee>0)
+	var picked := others.filter(func(m): return m.accept_button.visible)
+	assert(picked.size()==1)
+	picked[0].pass_turn()
+	await create_timer(0.2).timeout
+	var next := others.filter(func(m): return m.accept_button.visible)
+	assert(next.size()==1 and next[0]!=picked[0])
+	var owner = next[0]
+	owner.accept_turn()
+	await create_timer(0.6).timeout
+	assert(owner.room.host and owner.room.invite!=invite and owner.room.total==3)
+	for m in others:
+		assert(m.room.nicks==owner.room.nicks and m.room.skin==1)
+		assert(m.room.team_names[0]=="Falcões")
+	host.connect_room(false,invite)
+	await create_timer(0.45).timeout
+	assert(host.room.total==4 and host.room.endpoint==owner.room.invite.split("#")[0])
+	host.bridges[0].expires = Time.get_ticks_msec()-1
+	await create_timer(0.15).timeout
+	assert(host.bridges.is_empty() and owner.room.total==4)
+	owner.launch.pressed.emit()
+	await create_timer(0.4).timeout
+	for m in menus:
+		assert(m.game!=null and m.game.skin==1)
 		m.queue_free()
 	await create_timer(0.4).timeout
-	print("OK: lobby com 4 menus, personalização, retorno pelo convidado e nova partida")
+	print("OK: lobby com 4 menus, personalização, retorno pelo convidado e nova partida, sorteio, transferência e expiração")
 	quit()

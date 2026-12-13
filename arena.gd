@@ -5,6 +5,8 @@ const HALF_WIDTH := 22.0
 const WHITE = Color("f8fff1")
 const DARK = Color("11233b")
 const KITS = [Color("2086ff"), Color("ff4938")]
+const SKINS := ["Clássico","Noite neon"]
+var skin := 0
 var crowd := preload("res://torcida.gd").new()
 var materials := {}
 var cube := BoxMesh.new()
@@ -37,17 +39,26 @@ func build(with_sound := true):
 	sun.light_energy = 0.78
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color("86c6ef")
+	env.background_color = Color("101537") if skin else Color("86c6ef")
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color("e4eeff")
 	env.ambient_light_energy = 0.42
+	if skin:
+		env.ambient_light_color = Color("b3cbff")
+		env.ambient_light_energy = 0.54
+		sun.light_color = Color("e4edff")
 	var world := WorldEnvironment.new()
 	world.environment = env
 	add_child(world)
-	box(self,Vector3(0,-0.3,0),Vector3(2*HALF_LENGTH+14,0.4,2*HALF_WIDTH+18),Color("103e36"))
+	box(self,Vector3(0,-0.3,0),Vector3(2*HALF_LENGTH+14,0.4,2*HALF_WIDTH+18),Color("141c40") if skin else Color("103e36"))
 	var stripe := HALF_LENGTH/8
 	for i in 16:
-		box(self,Vector3((i-7.5)*stripe,-0.1,0),Vector3(stripe,0.2,2*HALF_WIDTH),Color("208747") if i%2 else Color("19773f"),false)
+		var x := (i-7.5)*stripe
+		if skin:
+			for j in 10:
+				box(self,Vector3(x,-0.1,(j-4.5)*4.4),Vector3(stripe,0.2,4.4),Color("126760") if (i+j)%2 else Color("14766b"),false)
+		else:
+			box(self,Vector3(x,-0.1,0),Vector3(stripe,0.2,2*HALF_WIDTH),Color("208747") if i%2 else Color("19773f"),false)
 	line(0,0,0.09,2*HALF_WIDTH)
 	line(0,0,0.28,0.28)
 	for i in 64:
@@ -73,10 +84,28 @@ func build(with_sound := true):
 			box(self,Vector3((HALF_LENGTH+1.4)*s,j*0.3,0),Vector3(0.03,0.03,6),WHITE,false)
 			for t in [-1,1]:
 				box(self,Vector3((HALF_LENGTH+0.7)*s,j*0.3,3*t),Vector3(1.4,0.03,0.03),WHITE,false)
+		if skin: night_lights(s)
 		stands(s)
 		goal_label(s)
 	add_child(crowd)
 	crowd.build(HALF_LENGTH,HALF_WIDTH,KITS,with_sound)
+
+func night_lights(s: int):
+	var tint := Color("38f6ff") if s<0 else Color("ff58d9")
+	var rail := box(self,Vector3((HALF_LENGTH+2.9)*s,0.34,0),Vector3(0.12,0.24,2*HALF_WIDTH+4),tint,false)
+	rail.material_override.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	box(self,Vector3(0,0.52,(HALF_WIDTH+1.28)*s),Vector3(77,0.12,0.18),tint,false)
+	for side in [-1,1]:
+		var base := Vector3((HALF_LENGTH+7)*s,0,side*(HALF_WIDTH+5))
+		box(self,base+Vector3.UP*6,Vector3(0.38,12,0.38),DARK)
+		var rig := Node3D.new()
+		add_child(rig)
+		rig.position = base+Vector3.UP*12
+		rig.look_at(Vector3.ZERO)
+		box(rig,Vector3.ZERO,Vector3(5.5,2,0.24),DARK)
+		for j in 8:
+			var lamp := box(rig,Vector3((j%4-1.5)*1.32,0.44 if j<4 else -0.44,-0.16),Vector3(1.18,0.74,0.1),Color("dafaff"),false)
+			lamp.material_override.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 
 func goal_label(s: int):
 	var label := Label3D.new()
@@ -96,7 +125,7 @@ func stands(s: int):
 		box(self,Vector3(0,h/2-0.1,(HALF_WIDTH+2+row)*s),Vector3(2*HALF_LENGTH+10,h,1),DARK)
 		box(self,Vector3((HALF_LENGTH+3.5+row)*s,h/2-0.1,0),Vector3(1,h,2*HALF_WIDTH+3),DARK)
 	for j in 32:
-		box(self,Vector3((j-15.5)*2.45,0.18,(HALF_WIDTH+1.28)*s),Vector3(2.39,0.58,0.18),[DARK,Color("9feb56"),DARK,Color("4757cf")][j%4])
+		box(self,Vector3((j-15.5)*2.45,0.18,(HALF_WIDTH+1.28)*s),Vector3(2.39,0.58,0.18),(DARK if j%2 else Color("6750cc")) if skin else [DARK,Color("9feb56"),DARK,Color("4757cf")][j%4])
 
 var round_mesh := SphereMesh.new()
 var body_mesh := CapsuleMesh.new()
