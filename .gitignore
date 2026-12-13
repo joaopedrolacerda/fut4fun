@@ -1,0 +1,4 @@
+.godot/
+.local/
+/dist/*.exe
+/Fut4Fun-*.zip

@@ -1,0 +1,239 @@
+extends Node
+
+signal changed
+signal failed(reason: String)
+signal started(total: int, seat: int, limit: int)
+signal received(seat: int, values: PackedFloat32Array)
+signal interrupted
+
+var listener := TCPServer.new()
+var visual_count := preload("res://arena.gd").ROSTER.size()
+var visual := 0
+var visuals := []
+var guest_visuals := {}
+var guests: Array[WebSocketPeer] = []
+var waiting := {}
+var client: WebSocketPeer
+var host := false
+var playing := false
+var total := 1
+var limit := 5
+var invite := ""
+var secret := ""
+var tunnel := -1
+var logfile := ""
+var deadline := 0
+var sent := false
+var endpoint := ""
+var retry_at := 0
+var joined := false
+var registered := 0
+var port := 0
+var check_time := 0
+var last_ping := 0
+
+static func private_address(ip: String) -> bool:
+	if not ip.is_valid_ip_address() or ":" in ip: return false
+	var octets := ip.split(".")
+	if octets.size()!=4: return false
+	return ip.begins_with("192.168.") or ip.begins_with("10.") or (octets[0]=="172" and octets[1].to_int()>=16 and octets[1].to_int()<=31)
+
+func open_room(goals: int, online := true, bind_ip := "127.0.0.1"):
+	host = true
+	limit = goals
+	secret = Crypto.new().generate_random_bytes(16).hex_encode()
+	if online or (bind_ip!="127.0.0.1" and not private_address(bind_ip)): bind_ip = "127.0.0.1"
+	if listener.listen(0,bind_ip)!=OK:
+		failed.emit("Não foi possível abrir a sala local.")
+		return
+	port = listener.get_local_port()
+	if not online:
+		invite = "ws://%s:%d#%s" % [bind_ip,port,secret]
+		return
+	var exe := "cloudflared"
+	for folder in ["ProgramFiles(x86)","ProgramFiles","LOCALAPPDATA"]:
+		var path := OS.get_environment(folder).path_join("cloudflared/cloudflared.exe")
+		if FileAccess.file_exists(path):
+			exe = path
+			break
+	logfile = ProjectSettings.globalize_path("user://sala-%s.log" % Time.get_ticks_usec())
+	tunnel = OS.create_process(exe,["tunnel","--no-autoupdate","--logfile",logfile,"--url","http://127.0.0.1:%d" % port],false)
+	deadline = Time.get_ticks_msec()+45000
+	if tunnel<=0: failed.emit("Instale o cloudflared para criar uma sala online.")
+
+func read_tunnel():
+	if tunnel<=0 or Time.get_ticks_msec()<check_time: return
+	check_time = Time.get_ticks_msec()+500
+	if not OS.is_process_running(tunnel):
+		tunnel = -1
+		failed.emit("O túnel encerrou. Verifique o cloudflared e a conexão.")
+		return
+	if not invite.is_empty(): return
+	if Time.get_ticks_msec()>deadline:
+		failed.emit("O túnel demorou demais. Tente criar a sala de novo.")
+		return
+	if not FileAccess.file_exists(logfile): return
+	var log_text := FileAccess.get_file_as_string(logfile)
+	var pattern := RegEx.new()
+	pattern.compile("https://([a-z0-9-]+[.]trycloudflare[.]com)")
+	var found := pattern.search(log_text)
+	if found and "Registered tunnel connection" in log_text:
+		if registered==0: registered = Time.get_ticks_msec()
+		if Time.get_ticks_msec()-registered<3500: return
+		invite = "wss://"+found.get_string(1)+"#"+secret
+		changed.emit()
+
+func join_room(code: String):
+	var pattern := RegEx.new()
+	pattern.compile("^(wss://[a-z0-9-]+[.]trycloudflare[.]com|ws://[0-9.]{7,15}:[0-9]{1,5})#([a-f0-9]{32})$")
+	var parts := pattern.search(code.strip_edges())
+	if not parts:
+		failed.emit("Convite inválido. Cole o convite inteiro do Fut4Fun.")
+		return
+	secret = parts.get_string(2)
+	endpoint = parts.get_string(1)
+	if endpoint.begins_with("ws://"):
+		var address := endpoint.trim_prefix("ws://").split(":")
+		if (address[0]!="127.0.0.1" and not private_address(address[0])) or address[1].to_int()<1 or address[1].to_int()>65535:
+			failed.emit("Endereço local inválido.")
+			return
+	deadline = Time.get_ticks_msec()+20000
+	dial()
+
+func dial():
+	sent = false
+	retry_at = 0
+	client = socket()
+	if client.connect_to_url(endpoint)!=OK:
+		failed.emit("Não foi possível conectar à sala.")
+
+func socket() -> WebSocketPeer:
+	var peer := WebSocketPeer.new()
+	peer.inbound_buffer_size = 32768
+	peer.outbound_buffer_size = 32768
+	peer.max_queued_packets = 64
+	peer.heartbeat_interval = 5
+	return peer
+
+func lobby():
+	total = guests.size()+1
+	for peer in guests: peer.send_text("room %d %d" % [total,limit])
+	changed.emit()
+
+func start_game():
+	if not host or playing or guests.is_empty(): return
+	playing = true
+	visuals = [visual]
+	for peer in guests: visuals.append(guest_visuals[peer])
+	var lineup := ""
+	for id in visuals: lineup += "%02d" % id
+	for i in guests.size():
+		guests[i].send_text("play %d %d %d %s" % [total,limit,i+1,lineup])
+	started.emit(total,0,limit)
+
+func send_values(data: PackedFloat32Array):
+	if not playing: return
+	var packet := data.to_byte_array()
+	if host:
+		for peer in guests:
+			if peer.get_current_outbound_buffered_amount()<8192: peer.put_packet(packet)
+	elif client and client.get_ready_state()==WebSocketPeer.STATE_OPEN:
+		client.put_packet(packet)
+
+func accept_guests():
+	if listener.is_connection_available():
+		var tcp := listener.take_connection()
+		if playing or guests.size()>=3 or waiting.size()>=8:
+			tcp.disconnect_from_host()
+		else:
+			tcp.set_no_delay(true)
+			var peer := socket()
+			if peer.accept_stream(tcp)==OK: waiting[peer] = Time.get_ticks_msec()+8000
+	for peer in waiting.keys():
+		peer.poll()
+		if peer.get_ready_state()==WebSocketPeer.STATE_CLOSED or Time.get_ticks_msec()>waiting[peer]:
+			waiting.erase(peer)
+		elif peer.get_available_packet_count()>0:
+			var auth: PackedByteArray = peer.get_packet()
+			waiting.erase(peer)
+			if not playing and guests.size()<3 and auth.size()==34 and auth.slice(0,32)==secret.to_utf8_buffer():
+				var id := auth.slice(32).get_string_from_ascii().to_int()
+				guest_visuals[peer] = clampi(id,0,visual_count-1)
+				guests.append(peer)
+				lobby()
+			else:
+				peer.close()
+
+func poll_peer(peer: WebSocketPeer, seat: int):
+	peer.poll()
+	if peer.get_ready_state()!=WebSocketPeer.STATE_OPEN: return
+	if not host and not sent:
+		peer.send_text(secret+("%02d" % visual))
+		sent = true
+	for j in mini(32,peer.get_available_packet_count()):
+		var packet := peer.get_packet()
+		if not host:
+			joined = true
+			deadline = Time.get_ticks_msec()+15000
+		if peer.was_string_packet():
+			if host or packet.size()>40: continue
+			var msg := packet.get_string_from_utf8().split(" ")
+			if msg.size()<3: continue
+			var count := msg[1].to_int()
+			var goals := msg[2].to_int()
+			if count<1 or count>4 or goals not in [1,3,5]: continue
+			total = count
+			limit = goals
+			if msg[0]=="play" and msg.size()==5 and not playing:
+				if msg[4].length()!=2*total or not msg[4].is_valid_int(): continue
+				visuals.clear()
+				for idx in total: visuals.append(clampi(msg[4].substr(2*idx,2).to_int(),0,visual_count-1))
+				var slot := msg[3].to_int()
+				if slot<=0 or slot>=total: continue
+				playing = true
+				started.emit(total,slot,limit)
+			elif msg[0]=="room":
+				if playing:
+					playing = false
+					interrupted.emit()
+				changed.emit()
+		elif playing and packet.size()<=1024 and packet.size()%4==0:
+			var values := packet.to_float32_array()
+			var valid := true
+			for value in values:
+				if not is_finite(value) or absf(value)>10000: valid = false
+			if valid: received.emit(seat,values)
+
+func _process(_dt):
+	if host:
+		read_tunnel()
+		if is_queued_for_deletion(): return
+		accept_guests()
+		for i in range(guests.size()-1,-1,-1):
+			var peer := guests[i]
+			poll_peer(peer,i+1)
+			if peer.get_ready_state()>=WebSocketPeer.STATE_CLOSING:
+				guest_visuals.erase(peer)
+				guests.remove_at(i)
+				if playing:
+					playing = false
+					interrupted.emit()
+				lobby()
+		if not playing and Time.get_ticks_msec()>last_ping+4000:
+			last_ping = Time.get_ticks_msec()
+			for peer in guests: peer.send_text("ping")
+	elif client:
+		poll_peer(client,0)
+		if not joined and client.get_ready_state()>=WebSocketPeer.STATE_CLOSING and Time.get_ticks_msec()<deadline:
+			if retry_at==0: retry_at = Time.get_ticks_msec()+1800
+			if Time.get_ticks_msec()>=retry_at: dial()
+			return
+		if client.get_ready_state()>=WebSocketPeer.STATE_CLOSING or Time.get_ticks_msec()>deadline:
+			failed.emit("Sala cheia, iniciada, encerrada ou convite inválido.")
+
+func _exit_tree():
+	listener.stop()
+	for peer in guests: peer.close()
+	if client: client.close()
+	if tunnel>0 and OS.is_process_running(tunnel): OS.kill(tunnel)
+	if logfile!="" and FileAccess.file_exists(logfile): DirAccess.remove_absolute(logfile)

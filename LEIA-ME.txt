@@ -1,0 +1,38 @@
+FUT4FUN   •   Jogue com os amigos
+
+Extraia o ZIP antes de abrir o jogo. Todos precisam desta mesma versão e do Godot 4.7 para computador (testado no Windows com 4.7.2).
+Download do Godot — https://godotengine.org/download/windows/
+
+Abra o Godot, importe project.godot e pressione F5. No Windows, Jogar.bat também funciona se o Godot_v4.7.2-stable_win64.exe estiver na pasta Downloads.
+
+ATUALIZAÇÕES
+
+O jogo consulta https://github.com/joaopedrolacerda/fut4fun/releases ao abrir e a cada hora. Na versão para Windows, mantenha o nome Fut4Fun.exe e use uma pasta com permissão de gravação. Clique no aviso verde Atualizar para baixar, verificar e instalar o pacote. Aguarde o jogo fechar e reabrir. Não é preciso mexer nas preferências.
+Se a versão atual não tiver o instalador automático ou a release não tiver um pacote compatível, baixe Fut4Fun-Windows.zip pelo GitHub e extraia em uma nova pasta. Para quem roda pelo editor do Godot, a atualização continua sendo manual.
+
+VESTIÁRIO
+
+Escolha um dos 12 visuais em Meu jogador. Para o segundo jogador no mesmo teclado, use P2 local. Clique em Confirmar para salvar no computador. As diferenças são visuais e não alteram velocidade, força ou colisões. Para jogar online, todos devem usar o ZIP atualizado com o Vestiário.
+
+MESMA REDE, SEM CLOUDFLARE
+
+O anfitrião escolhe Criar sala, Mesma rede e o IPv4 da rede privada. Clique em Abrir sala local e envie o convite completo aos amigos na mesma rede. Eles usam Entrar com convite. Se o Windows solicitar acesso, permita apenas na rede privada de confiança. Não é preciso abrir portas no roteador. Uma rede de convidados pode isolar os computadores.
+
+SALA PELA INTERNET
+
+1. Só o anfitrião precisa ter cloudflared instalado e disponível no PATH.
+   https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/
+2. Clique no modo no topo do menu para alternar entre clássico (5 gols), partida rápida (3) e gol de ouro (1).
+3. Selecione Criar sala e depois Abrir sala com Cloudflare. Aguarde o convite.
+4. Copie o convite e envie em particular. Ele contém a chave de entrada. Não abra no navegador.
+5. Os convidados escolhem Entrar com convite, colam o texto completo e clicam em Entrar.
+6. Com 2 a 4 participantes, o anfitrião clica em Começar partida. Times por ordem de entrada, com P1 e P3 no azul e P2 e P4 no coral. Com três pessoas, a partida é 2 contra 1.
+
+Se um convidado sair, os demais voltam à sala. Ao voltar ao menu com F1 ou fechar o jogo normalmente, o anfitrião encerra a sala e o túnel temporário. Um novo convite será necessário para a próxima sala. Se uma conexão falhar, verifique se a partida já começou, se ainda há vagas e se o convite está completo.
+
+CONTROLES
+
+WASD para correr. Segure o botão esquerdo do mouse e mova o cursor para mirar. Solte para chutar. Segure Shift ao soltar para levantar a bola.
+M liga ou desliga a torcida. F1 volta ao menu. R reinicia partidas locais e, para o anfitrião, inicia a revanche após o fim de uma partida online.
+No 1 contra 1 local o segundo jogador usa as setas e Enter. Esc pausa apenas jogos locais.
+Treino livre é individual e não termina por limite de gols.

@@ -1,0 +1,599 @@
+extends "res://arena.gd"
+
+var count := 2
+var visuals := [0,1,2,3]
+var seat := 0
+var limit := 5
+const Room = preload("res://sala.gd")
+var room: Room
+var net_time := 0.0
+var remote_moves := [Vector3.ZERO,Vector3.ZERO,Vector3.ZERO,Vector3.ZERO]
+var remote_aim := remote_moves.duplicate()
+var remote_pressed := [false,false,false,false]
+var last_input := [0,0,0,0]
+var snapshot := PackedFloat32Array()
+var frame_id := 0
+var frame_speed := 0.0
+var frame_bar := false
+
+const KEYS = [[KEY_A,KEY_D,KEY_W,KEY_S],[KEY_LEFT,KEY_RIGHT,KEY_UP,KEY_DOWN]]
+const R = 0.36
+var players: Array[Node3D] = []
+var ball: Node3D
+var impacts := preload("res://impactos.gd").new()
+const FRAME_RADIUS := 0.08
+const GOAL_HALF_WIDTH := 3.0
+const BAR_HEIGHT := 2.4
+var velocity := Vector3.ZERO
+var facing := [Vector3.RIGHT,Vector3.LEFT]
+var score := [0,0]
+var cooldown := [0.0,0.0]
+const FALL_TIME := 1.12
+var down := [0.0,0.0]
+var slide := [Vector3.ZERO,Vector3.ZERO]
+var pair_locks := {}
+var stride := [0.0,0.0]
+var pause_time := 0.0
+var finished := false
+var paused := false
+var sound_hint: Label
+var board: Label
+var banner: Label
+
+var cam := Camera3D.new()
+var aim_blend := 0.0
+var look_offset := Vector2.ZERO
+var view_direction := Vector3.RIGHT
+var gauges: Array[ProgressBar] = []
+var charge := [0.0,0.0]
+var held := [false,false]
+const CHARGE_TIME := 0.78
+const SWING := 0.075
+var reticle := preload("res://mira.gd").new()
+var cursor := Vector2.ZERO
+var shot_direction := Vector3.RIGHT
+var mouse_down := false
+var mouse_released := false
+var mouse_high := false
+var pending := [-1.0,-1.0]
+var windup := [0.0,0.0]
+var high := [false,false]
+var running := [0.0,0.0]
+var last_power := [0.0,0.0]
+var hints: Array[Label] = []
+const HINTS = ["WASD   •   Segure o clique e mire","Setas   •   Segure e solte ENTER"]
+
+func setup_view(layer: CanvasLayer):
+	get_viewport().msaa_3d = Viewport.MSAA_2X
+	cam.fov = 66
+	add_child(cam)
+	cam.current = true
+	for i in count:
+		var bar := ProgressBar.new()
+		bar.position = Vector2(125+i*642,765)
+		bar.size = Vector2(388,15)
+		bar.max_value = 1
+		bar.step = 0.001
+		bar.show_percentage = false
+		for key in ["background","fill"]:
+			var style := StyleBoxFlat.new()
+			style.bg_color = DARK if key=="background" else KITS[i%2]
+			style.set_corner_radius_all(6)
+			bar.add_theme_stylebox_override(key,style)
+		layer.add_child(bar)
+		gauges.append(bar)
+
+func follow(dt: float, snap := false):
+	var p := players[seat].position
+	var offset := ball.position-p
+	offset.y = 0
+	var distance := offset.length()
+	var zoom := smoothstep(1.0,6.0,distance)
+	if snap:
+		aim_blend = 0
+		look_offset = Vector2.ZERO
+	var aiming: bool = mouse_down or mouse_released or pending[seat]>=0
+	var blend := 1-exp(-10*dt)
+	aim_blend = lerpf(aim_blend,1.0 if aiming else 0.0,blend)
+	# A posição absoluta limita o giro e evita deriva com o mouse parado.
+	var pointer := (cursor/get_viewport().get_visible_rect().size*2-Vector2.ONE).clamp(-Vector2.ONE,Vector2.ONE)
+	look_offset = look_offset.lerp(pointer if mouse_down else Vector2.ZERO,blend)
+	var focus := aim_blend*(1-zoom)
+	var goal_dir := Vector3((HALF_LENGTH if seat%2==0 else -HALF_LENGTH)-p.x,0,-p.z).normalized()
+	var target := view_direction
+	if distance>2.8:
+		target = offset.normalized()
+	if aiming and distance<4.5:
+		target = goal_dir
+	var yaw := view_direction.signed_angle_to(target,Vector3.UP)
+	var turn := clampf(yaw*(1-exp(-9*dt)),-5.5*dt,5.5*dt)
+	view_direction = view_direction.rotated(Vector3.UP,turn).normalized()
+	var forward := view_direction.rotated(Vector3.UP,-look_offset.x*0.43)
+	var back := lerpf(3.9+2.0*zoom,5.8,focus)
+	var height := lerpf(9.6-3.9*zoom,7.1,focus)
+	var shoulder := lerpf(1.75*(1-zoom),2.75,focus)
+	var desired := p-forward*back+Vector3.UP*height+forward.cross(Vector3.UP)*shoulder
+	cam.position = desired if snap else cam.position.lerp(desired,1-exp(-14*dt))
+	var ahead := lerpf(4.4+zoom*0.2,7.0,focus)-look_offset.y*1.9
+	cam.look_at(p+forward*ahead+Vector3.UP*0.55)
+
+func release_power(i: int, pressed: bool, dt: float) -> float:
+	var power := -1.0
+	if pressed:
+		charge[i] = minf(1,charge[i]+dt/CHARGE_TIME)
+	elif held[i]:
+		power = charge[i]
+		charge[i] = 0.0
+	held[i] = pressed
+	if i>=gauges.size() or (room and i!=seat): return power
+	gauges[i].value = charge[i]
+	var fill := gauges[i].get_theme_stylebox("fill") as StyleBoxFlat
+	fill.bg_color = KITS[i%2].lerp(Color("ffe153"),smoothstep(0.45,0.9,charge[i]))
+	hints[i].text = "FORÇA   %d%%   •   Solte para chutar" % roundi(charge[i]*100) if pressed else HINTS[0 if room else i]
+	return power
+
+func caption(layer: CanvasLayer, pos: Vector2, size: Vector2, words: String, tint: Color, font_size: int) -> Label:
+	var label := Label.new()
+	layer.add_child(label)
+	label.position = pos
+	label.size = size
+	label.text = words
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.add_theme_font_size_override("font_size",font_size)
+	label.add_theme_color_override("font_color",tint)
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = Color("0b1832f5")
+	bg.set_corner_radius_all(12)
+	label.add_theme_stylebox_override("normal",bg)
+	return label
+
+func _ready():
+	add_child(impacts)
+	build()
+	for values in [facing,cooldown,down,slide,stride,charge,held,pending,windup,high,running,last_power]:
+		while values.size()<count: values.append(values[0])
+	for i in count:
+		var player := athlete(i%2,room.visuals[i] if room else visuals[i])
+		players.append(player)
+		if room:
+			var tag := Label3D.new()
+			tag.text = "P%d" % (i+1)
+			tag.position.y = 2.55
+			tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			tag.pixel_size = 0.012
+			tag.visible = i!=seat
+			player.add_child(tag)
+	if room: room.received.connect(receive_packet)
+	ball = football()
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	setup_view(layer)
+	sound_hint = caption(layer,Vector2(1070,22),Vector2(190,42),"M  •  Silenciar torcida",WHITE,16)
+	layer.add_child(reticle)
+	reticle.hide()
+	caption(layer,Vector2(20,22),Vector2(100,42),"AZUL",Color("76c5ff"),21)
+	board = caption(layer,Vector2(126,17),Vector2(112,52),"",WHITE,27)
+	caption(layer,Vector2(244,22),Vector2(100,42),"CORAL",Color("ff8772"),21)
+	for i in count:
+		hints.append(caption(layer,Vector2(125+i*642,710),Vector2(388,46),HINTS[0 if room else i],WHITE,18))
+	if room or count==1:
+		for i in count:
+			hints[i].visible = i==seat
+			gauges[i].visible = i==seat
+			hints[i].position.x = 446
+			gauges[i].position.x = 446
+	var mode := "Treino livre" if limit==0 else ("Gol de ouro" if limit==1 else "Até %d gols" % limit)
+	if room: mode += "   •   P%d" % (seat+1)
+	caption(layer,Vector2(400,22),Vector2(285,42),mode+"   •   F1 menu",WHITE,16)
+	banner = caption(layer,Vector2(390,322),Vector2(500,85),"",WHITE,26)
+	kickoff()
+
+func kickoff():
+	pair_locks.clear()
+	cancel_input()
+	velocity = Vector3.ZERO
+	ball.position = Vector3(0,R,0)
+	for i in count:
+		facing[i] = Vector3.RIGHT if i%2==0 else Vector3.LEFT
+		players[i].position = -facing[i]*9+Vector3.BACK*(0 if count<=2 else (-4 if i<2 else 4))
+		players[i].look_at(Vector3.ZERO)
+		cooldown[i] = 0.0
+		running[i] = 0.0
+		stride[i] = 0.0
+		down[i] = 0.0
+		slide[i] = Vector3.ZERO
+		players[i].get_node("Body").transform = Transform3D.IDENTITY
+		animate(i,0,0)
+	view_direction = facing[seat]
+	follow(0,true)
+	board.text = "%d   ×   %d" % score
+	banner.hide()
+	pause_time = 0
+	paused = false
+	finished = false
+
+func aim_direction(pixel: Vector2) -> Vector3:
+	# Projetar na altura do centro da bola mantém a linha alinhada com o chute.
+	var ray := cam.project_ray_normal(pixel)
+	var start := cam.project_ray_origin(pixel)
+	var offset := start+ray*((start.y-ball.position.y)/maxf(-ray.y,0.001))-ball.position
+	offset.y = 0
+	return offset.normalized() if offset.length()>0.05 else facing[seat]
+
+func update_reticle():
+	if mouse_down and not finished and pause_time<=0 and not cam.is_position_behind(ball.position):
+		reticle.update_aim(cam.unproject_position(ball.position),cursor,charge[seat])
+		if players[seat].position.distance_to(ball.position)<1.8:
+			players[seat].look_at(players[seat].position+aim_direction(cursor))
+	else:
+		reticle.hide()
+
+func cancel_input():
+	reticle.hide()
+	mouse_down = false
+	mouse_released = false
+	for i in count:
+		release_power(i,false,0)
+		pending[i] = -1.0
+		windup[i] = 0.0
+
+func _notification(what):
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and is_node_ready():
+		cancel_input()
+
+func shot_input(i: int, dt: float) -> float:
+	var pressed := mouse_down if i==0 else Input.is_physical_key_pressed(KEY_ENTER)
+	if room and i>0: pressed = remote_pressed[i]
+	if i==0 and mouse_released:
+		# Mesmo um clique inteiro entre dois passos de física conta.
+		if not held[i]: release_power(i,true,dt)
+		pressed = false
+		mouse_released = false
+	var released := release_power(i,pressed,dt)
+	if released>=0 and (not room or i==0) and cooldown[i]<=0 and pending[i]<0:
+		pending[i] = released
+		high[i] = mouse_high if i==0 else Input.is_key_pressed(KEY_SHIFT)
+		windup[i] = SWING
+	if pending[i]>=0:
+		windup[i] -= dt
+		if windup[i]<=0:
+			var power: float = pending[i]
+			pending[i] = -1.0
+			return power
+	return -1.0
+
+func animate(i: int, speed: float, dt: float):
+	var body := players[i].get_node("Body") as Node3D
+	var torso := body.get_node("Torso") as Node3D
+	running[i] = move_toward(running[i],speed,dt*9)
+	var run: float = running[i]
+	stride[i] += dt*15.5*run
+	var step := sin(float(stride[i]))*run
+	var prep: float = charge[i] if held[i] else 0.0
+	var blend := 0.0
+	var kick := 0.0
+	var bend := 0.0
+	if pending[i]>=0:
+		var t := clampf(1.0-windup[i]/SWING,0,1)
+		prep = lerpf(0.24,1,pending[i])*(1-smoothstep(0.25,1,t))
+		blend = 1
+		kick = lerpf(-0.65,0.98,smoothstep(0.22,1,t))
+		bend = -0.85*(1-smoothstep(0.35,1,t))
+	elif cooldown[i]>0:
+		var age: float = 0.36-cooldown[i]
+		blend = 1-smoothstep(0.08,0.34,age)
+		kick = 0.98+smoothstep(0,0.08,age)*(0.14+0.45*last_power[i])
+		bend = -0.1
+	elif prep>0:
+		blend = smoothstep(0,0.32,prep)*(1-0.68*run)
+		kick = -0.35-0.36*prep
+		bend = -0.35-0.65*prep
+	var swing := kick*blend
+	body.position.y = 0.064*step*step*(1-blend)
+	torso.rotation = Vector3(-0.16*run+0.12*prep-0.16*swing,0.16*step-0.28*swing,0.055*step+0.13*blend)
+	for side in [-1,1]:
+		var leg := body.get_node("LegL" if side<0 else "LegR") as Node3D
+		var arm := torso.get_node("ArmL" if side<0 else "ArmR") as Node3D
+		var phase: float = step*side
+		var knee := -maxf(0,-cos(float(stride[i]))*side)*run*1.05
+		leg.rotation.x = lerpf(phase*0.69-knee*0.44,kick if side>0 else -0.08,blend)
+		leg.get_node("Knee").rotation.x = lerpf(knee,bend if side>0 else 0.0,blend)
+		arm.rotation.x = lerpf(-phase*0.83+0.12*run,-side*kick*0.62,blend)
+		arm.rotation.z = side*(0.09*run+0.48*blend+0.15*prep)
+
+func _input(event):
+	if event is InputEventMouseMotion and mouse_down:
+		cursor = event.position
+	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:
+		if paused or finished or pause_time>0 or down[seat]>0: return
+		cursor = event.position
+		if mouse_down and not event.pressed:
+			shot_direction = aim_direction(cursor)
+			reticle.hide()
+			mouse_released = true
+			mouse_high = event.shift_pressed
+		mouse_down = event.pressed
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_M:
+			crowd.toggle_sound()
+			sound_hint.text = "M  •  Ativar torcida" if crowd.muted else "M  •  Silenciar torcida"
+		elif event.keycode == KEY_R and (not room or (room.host and finished)):
+			score = [0,0]
+			kickoff()
+		elif event.keycode == KEY_ESCAPE and not room and not finished and pause_time <= 0:
+			cancel_input()
+			paused = not paused
+			banner.visible = paused
+			banner.text = "PAUSA    •    ESC volta    /    R reinicia"
+
+func collide_players(moves: Array[Vector3]):
+	for left in count:
+		for right in range(left+1,count):
+			resolve_pair(moves,left,right)
+
+func resolve_pair(moves: Array[Vector3], left: int, right: int):
+	var gap := players[right].position-players[left].position
+	var distance := gap.length()
+	if distance>=1.18: return
+	var normal := gap/distance if distance>0.001 else Vector3.RIGHT
+	var correction := normal*(1.18-distance)*0.5
+	players[left].position -= correction
+	players[right].position += correction
+	var pair := Vector2i(left,right)
+	if pair_locks.get(pair,0.0)>0 or down[left]>0 or down[right]>0: return
+	# Só a velocidade de aproximação conta, não a corrida paralela.
+	var a: float = moves[left].dot(normal)*7.8*running[left]
+	var b: float = -moves[right].dot(normal)*7.8*running[right]
+	var hit := a+b
+	if hit<5.8: return
+	if hit>=10.5:
+		knock_down(left,-normal,hit)
+		knock_down(right,normal,hit)
+	elif a>b:
+		knock_down(right,normal,hit)
+	else:
+		knock_down(left,-normal,hit)
+	pair_locks[pair] = FALL_TIME+0.55
+
+func knock_down(i: int, away: Vector3, hit: float):
+	down[i] = FALL_TIME
+	slide[i] = away*clampf(hit*0.52,3,7)
+	facing[i] = -away
+	players[i].look_at(players[i].position-away)
+	running[i] = 0.0
+	cooldown[i] = 0.0
+	pending[i] = -1.0
+	windup[i] = 0.0
+	release_power(i,false,0)
+	if i==seat:
+		mouse_down = false
+		mouse_released = false
+		reticle.hide()
+
+func fall_pose(i: int):
+	var t: float = FALL_TIME-down[i]
+	var tilt := smoothstep(0,0.29,t)*(1-smoothstep(0.65,FALL_TIME,t))
+	var lift := sin(PI*clampf(t/0.29,0,1))
+	var sit := smoothstep(0.54,0.8,t)*(1-smoothstep(0.81,FALL_TIME,t))
+	var body := players[i].get_node("Body") as Node3D
+	body.rotation.x = tilt*PI*0.5
+	body.position.y = 0.41*tilt+0.21*lift
+	body.position.z = -0.56*tilt
+	body.get_node("Torso").rotation = Vector3(-0.72*sit,0,0)
+	for side in [-1,1]:
+		var leg := body.get_node("LegL" if side<0 else "LegR")
+		var arm := body.get_node("Torso/ArmL" if side<0 else "Torso/ArmR")
+		leg.rotation.x = (0.31+0.12*side)*tilt+0.4*lift+0.43*sit
+		leg.get_node("Knee").rotation.x = -0.55*tilt-0.7*sit
+		arm.rotation = Vector3(0.85*lift+0.34*tilt,0,side*(0.93*tilt+0.42*lift))
+
+func _physics_process(dt: float):
+	if room:
+		network_tick(dt)
+		if not room.host: return
+	if finished or paused: return
+	if pause_time > 0:
+		pause_time -= dt
+		if pause_time <= 0: kickoff()
+		return
+	for pair in pair_locks: pair_locks[pair] = maxf(0,pair_locks[pair]-dt)
+	var moves: Array[Vector3] = []
+	for i in count:
+		if down[i]>0:
+			down[i] = maxf(0,down[i]-dt)
+			players[i].position += slide[i]*dt
+			slide[i] *= exp(-5.5*dt)
+			moves.append(Vector3.ZERO)
+			if down[i]<=0: players[i].get_node("Body").transform = Transform3D.IDENTITY
+			continue
+		var move := Vector3.ZERO
+		if room and i>0:
+			if Time.get_ticks_msec()-last_input[i]<450: move = remote_moves[i]
+			else: remote_pressed[i] = false
+		else: move = movement(KEYS[i])
+		moves.append(move)
+		var p := players[i]
+		if move != Vector3.ZERO:
+			facing[i] = move
+			p.look_at(p.position+move)
+			p.position += move*dt*7.8
+		cooldown[i] = maxf(0,cooldown[i]-dt)
+	collide_players(moves)
+	for i in count:
+		var p := players[i]
+		p.position.x = clampf(p.position.x,0.5-HALF_LENGTH,HALF_LENGTH-0.5)
+		p.position.z = clampf(p.position.z,0.5-HALF_WIDTH,HALF_WIDTH-0.5)
+		if down[i]>0:
+			fall_pose(i)
+			continue
+		var power := shot_input(i,dt)
+		var direction: Vector3 = shot_direction if i==0 else facing[i]
+		if room and i>0: direction = remote_aim[i]
+		touch(i,moves[i],power,high[i],direction)
+		animate(i,moves[i].length(),dt)
+	advance_ball(dt)
+	follow(dt)
+	update_reticle()
+
+func touch(i: int, move: Vector3, power: float, lob: bool, direction := Vector3.ZERO):
+	var delta_pos := ball.position-players[i].position
+	if delta_pos.y > 1.65: return
+	delta_pos.y = 0
+	var distance := delta_pos.length()
+	var normal: Vector3 = delta_pos.normalized() if distance>0.001 else facing[i]
+	if power>=0 and cooldown[i]<=0 and distance<1.58:
+		var speed := lerpf(7,20 if lob else 30,power)
+		var lift := lerpf(5,12,power) if lob else lerpf(0.7,3,power)
+		if direction!=Vector3.ZERO:
+			facing[i] = direction
+			players[i].look_at(players[i].position+direction)
+		velocity = facing[i]*speed+Vector3.UP*lift
+		impacts.shoot(power)
+		last_power[i] = power
+		cooldown[i] = 0.36
+	elif (held[i] or pending[i]>=0) and distance<1.35 and ball.position.y<0.85 and cooldown[i]<=0 and velocity.length()<13:
+		# Amortecer o toque enquanto o jogador escolhe a força.
+		var target: Vector3 = players[i].position+facing[i]*1.04+facing[i].cross(Vector3.UP)*0.17+Vector3.UP*R
+		velocity = move*7.8+(target-ball.position)*10
+	elif distance < 0.96 and cooldown[i]<=0.08:
+		ball.position += normal*(0.96-distance)
+		var impact := (move*7.8-velocity).dot(normal)
+		if impact>0:
+			velocity += normal*impact*1.22
+			if move.dot(normal)>0.55 and impact<12:
+				velocity = move*8.45+Vector3.UP*velocity.y
+
+func advance_ball(dt: float):
+	velocity.y -= 26*dt
+	ball.position += velocity*dt
+	var b := ball.position
+	if b.y <= R:
+		b.y = R
+		velocity.y = -velocity.y*0.46 if velocity.y < -1.5 else 0.0
+		velocity = velocity.move_toward(Vector3.ZERO,6.2*dt)
+	var roll_axis := Vector3(velocity.z,0,-velocity.x)
+	if roll_axis.length()>0.01:
+		ball.global_rotate(roll_axis.normalized(),roll_axis.length()*dt/R)
+	if absf(b.z)>HALF_WIDTH-R:
+		b.z = signf(b.z)*(HALF_WIDTH-R)
+		velocity.z = -signf(b.z)*absf(velocity.z)*0.78
+	if absf(b.x)>HALF_LENGTH-R:
+		var clearance := R+FRAME_RADIUS
+		var side := absf(b.z)-GOAL_HALF_WIDTH
+		var top := b.y-BAR_HEIGHT
+		if side < -clearance and top < -clearance:
+			if absf(b.x)>=HALF_LENGTH+R:
+				goal(0 if b.x>0 else 1)
+		else:
+			# Só o contato com a estrutura produz som metálico.
+			var post := absf(side)<=clearance and top<=clearance
+			var bar := absf(top)<=clearance and side<=clearance
+			if (post or bar) and velocity.x*signf(b.x)>0:
+				frame_id = (frame_id+1)%1000
+				frame_speed = absf(velocity.x)
+				frame_bar = bar
+				impacts.hit_frame(frame_speed,bar)
+			b.x = signf(b.x)*(HALF_LENGTH-R)
+			velocity.x = -signf(b.x)*absf(velocity.x)*0.78
+	ball.position = b
+
+func goal(i: int):
+	crowd.celebrate()
+	score[i] += 1
+	board.text = "%d   ×   %d" % score
+	finished = limit>0 and score[i]>=limit
+	pause_time = 1.35
+	banner.show()
+	var team := "AZUL" if i==0 else "CORAL"
+	banner.text = team+" VENCEU!   •   R reinicia" if finished else "GOL DO "+team+"!"
+
+func movement(keys: Array) -> Vector3:
+	var move := Vector3(
+		int(Input.is_physical_key_pressed(keys[1]))-int(Input.is_physical_key_pressed(keys[0])),0,
+		int(Input.is_physical_key_pressed(keys[3]))-int(Input.is_physical_key_pressed(keys[2]))).normalized()
+	return view_direction.cross(Vector3.UP)*move.x-view_direction*move.z
+
+func network_tick(dt: float):
+	net_time += dt
+	if room.host:
+		if net_time<1.0/30: return
+		net_time = 0
+		var b := ball.position
+		var data := PackedFloat32Array([b.x,b.y,b.z,score[0],score[1],pause_time,int(finished),frame_id,frame_speed,int(frame_bar)])
+		for i in count:
+			var p := players[i]
+			data.append_array(PackedFloat32Array([p.position.x,p.position.z,p.rotation.y,running[i],down[i],cooldown[i],last_power[i],charge[i],windup[i],pending[i]]))
+		room.send_values(data)
+		return
+	var move := movement(KEYS[0])
+	var power := -1.0
+	if down[seat]>0 or finished or pause_time>0:
+		move = Vector3.ZERO
+		if mouse_down or mouse_released: cancel_input()
+	else:
+		if mouse_released and not held[seat]: release_power(seat,true,dt)
+		power = release_power(seat,mouse_down and not mouse_released,dt)
+	mouse_released = false
+	if net_time>=1.0/30 or power>=0:
+		net_time = 0
+		room.send_values(PackedFloat32Array([move.x,move.z,int(mouse_down),power,shot_direction.x,shot_direction.z,int(mouse_high)]))
+	if not snapshot.is_empty():
+		var alpha := 1-exp(-32*dt)
+		var next := Vector3(snapshot[0],snapshot[1],snapshot[2])
+		var shift := next-ball.position
+		if shift.length()>3: ball.position = next
+		else:
+			ball.position += shift*alpha
+			var axis := Vector3(shift.z,0,-shift.x)
+			if axis.length()>0.001: ball.global_rotate(axis.normalized(),axis.length()*alpha/R)
+		for i in count:
+			var idx := 10+i*10
+			var p := players[i]
+			var target := Vector3(snapshot[idx],0,snapshot[idx+1])
+			p.position = target if p.position.distance_to(target)>3 else p.position.lerp(target,alpha)
+			p.rotation.y = lerp_angle(p.rotation.y,snapshot[idx+2],alpha)
+			if down[i]>0: fall_pose(i)
+			else:
+				p.get_node("Body").transform = Transform3D.IDENTITY
+				animate(i,snapshot[idx+3],dt)
+	follow(dt)
+	update_reticle()
+
+func receive_packet(slot: int, data: PackedFloat32Array):
+	if room.host:
+		if slot<1 or slot>=count or data.size()!=7 or down[slot]>0 or finished or pause_time>0: return
+		remote_moves[slot] = Vector3(data[0],0,data[1]).limit_length()
+		remote_pressed[slot] = data[2]>0
+		last_input[slot] = Time.get_ticks_msec()
+		if data[3]>=0 and cooldown[slot]<=0 and pending[slot]<0:
+			remote_aim[slot] = Vector3(data[4],0,data[5]).normalized()
+			pending[slot] = clampf(data[3],0,1)
+			high[slot] = data[6]>0
+			windup[slot] = SWING
+		return
+	if data.size()!=10+count*10: return
+	var new_score := [int(data[3]),int(data[4])]
+	if new_score[0]+new_score[1]>score[0]+score[1]: crowd.celebrate()
+	score = new_score
+	board.text = "%d   ×   %d" % score
+	pause_time = data[5]
+	finished = data[6]>0
+	if frame_id!=int(data[7]):
+		frame_id = int(data[7])
+		impacts.hit_frame(data[8],data[9]>0)
+	banner.visible = finished or pause_time>0
+	if finished: banner.text = ("AZUL" if score[0]>score[1] else "CORAL")+" VENCEU!"
+	elif pause_time>0: banner.text = "GOL!"
+	for i in count:
+		var idx := 10+i*10
+		down[i] = clampf(data[idx+4],0,FALL_TIME)
+		if data[idx+5]>cooldown[i]+0.05: impacts.shoot(clampf(data[idx+6],0,1))
+		cooldown[i] = data[idx+5]
+		last_power[i] = data[idx+6]
+		if i!=seat:
+			charge[i] = data[idx+7]
+			held[i] = charge[i]>0
+		windup[i] = data[idx+8]
+		pending[i] = data[idx+9]
+	snapshot = data
