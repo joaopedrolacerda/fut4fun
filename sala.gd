@@ -10,7 +10,7 @@ const PROTOCOL := "N"
 const MAX_PLAYERS := 8
 const CLOUDFLARED_URL := "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe"
 var skin := 0
-var bump := true
+var bump := 0
 var listener := TCPServer.new()
 var visual_count := preload("res://arena.gd").ROSTER.size()
 var visual := 0
@@ -275,9 +275,9 @@ func rename_teams(blue: String, coral: String):
 	team_names = [clean(blue,"Azul"),clean(coral,"Coral")]
 	lobby()
 
-func set_bump(enabled: bool):
-	if not host or playing: return
-	bump = enabled
+func set_bump(mode_id: int):
+	if not host or playing or mode_id not in [0,1,2]: return
+	bump = mode_id
 	lobby()
 
 func start_game():
@@ -319,7 +319,7 @@ func control_packet(text: String, slot: int):
 		visuals[slot] = int(msg[3])
 		lobby()
 		return
-	if msg.size()!=10 or not msg[9] is bool or not msg[8] is float or msg[8]<-1 or msg[8]>=MAX_PLAYERS or msg[7] not in [0.0,1.0] or msg[0] not in ["room","play"]: return
+	if msg.size()!=10 or not msg[9] is float or msg[9] not in [0.0,1.0,2.0] or not msg[8] is float or msg[8]<-1 or msg[8]>=MAX_PLAYERS or msg[7] not in [0.0,1.0] or msg[0] not in ["room","play"]: return
 	for j in range(3,7):
 		if not msg[j] is Array: return
 	var count: int = msg[4].size()
@@ -329,7 +329,7 @@ func control_packet(text: String, slot: int):
 		if msg[4][k] not in [0.0,1.0] or not msg[5][k] is String or not msg[6][k] is float: return
 		if msg[6][k]<0 or msg[6][k]>=visual_count: return
 	if not msg[3][0] is String or not msg[3][1] is String: return
-	bump = msg[9]
+	bump = int(msg[9])
 	nominee = int(msg[8])
 	skin = int(msg[7])
 	my_slot = int(msg[1])

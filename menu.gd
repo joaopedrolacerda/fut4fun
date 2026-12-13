@@ -3,6 +3,7 @@ extends Node
 const Room = preload("res://sala.gd")
 const Pitch = preload("res://arena.gd")
 const MODES := ["Clássico   ·   5 gols","Partida rápida   ·   3 gols","Gol de ouro   ·   1 gol"]
+const BUMP_MODES := ["Todos","Só adversários","Sem queda"]
 const LIMITS := [5,3,1]
 const LIME := Color("bbff57")
 const INK := Color("091932")
@@ -490,7 +491,8 @@ var nick_field: LineEdit
 var side_picker: OptionButton
 var model_picker: OptionButton
 var team_fields: Array[LineEdit] = []
-var bump_toggle: CheckButton
+var bump_picker: OptionButton
+var bump_status: Label
 var rosters: Array[Label] = []
 var displayed := ""
 
@@ -557,20 +559,33 @@ func lobby_page(hosting: bool):
 			entry.focus_exited.connect(save_names)
 		launch = button("Começar partida",room.start_game,true)
 		launch.disabled = true
-		bump_toggle = CheckButton.new()
-		bump_toggle.text = "Esbarrar nos jogadores"
-		bump_toggle.button_pressed = room.bump
-		bump_toggle.add_theme_font_size_override("font_size",17)
-		for st in ["normal","pressed","hover","hover_pressed","focus"]:
-			bump_toggle.add_theme_stylebox_override(st,style(INK))
-		bump_toggle.toggled.connect(func(active): room.set_bump(active))
-		panel.add_child(bump_toggle)
 	else:
 		transfer_label = title("",16,LIME)
 		accept_button = button("Assumir sala",accept_turn,true)
 		pass_button = button("Passar a vez",pass_turn)
 		for item in [transfer_label,accept_button,pass_button]: item.hide()
 	exit_button = button("Sair da sala",home)
+	bump_picker = null
+	bump_status = null
+	if hosting:
+		bump_picker = picker()
+		bump_picker.position = Vector2(552,504)
+		bump_picker.size = Vector2(684,48)
+		for label in BUMP_MODES: bump_picker.add_item("Esbarrão   ·   "+label)
+		bump_picker.select(room.bump)
+		bump_picker.item_selected.connect(func(idx): room.set_bump(idx))
+		layer.add_child(bump_picker)
+	else:
+		bump_status = Label.new()
+		bump_status.position = Vector2(552,504)
+		bump_status.size = Vector2(684,48)
+		bump_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		bump_status.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		bump_status.add_theme_font_size_override("font_size",18)
+		bump_status.add_theme_color_override("font_color",Color("b6d2ff"))
+		bump_status.add_theme_stylebox_override("normal",style(INK))
+		bump_status.text = "Esbarrão   ·   "+BUMP_MODES[room.bump]
+		layer.add_child(bump_status)
 	rosters.clear()
 	for i in 2:
 		var roster := Label.new()
@@ -609,17 +624,19 @@ func refresh():
 		preview = null
 		backdrop()
 		displayed = ""
-	slots.text = "LOBBY   %d / %d   ·   %s   ·   %s" % [room.total,Room.MAX_PLAYERS,MODES[LIMITS.find(room.limit)],"Com esbarrão" if room.bump else "Sem esbarrão"]
+	slots.text = "LOBBY   %d / %d   ·   %s" % [room.total,Room.MAX_PLAYERS,MODES[LIMITS.find(room.limit)]]
 	if room.host:
-		if is_instance_valid(bump_toggle) and bump_toggle.button_pressed!=room.bump:
-			bump_toggle.set_pressed_no_signal(room.bump)
+		if is_instance_valid(bump_picker) and bump_picker.selected!=room.bump:
+			bump_picker.select(room.bump)
 		code.text = room.invite
 		copy_button.disabled = room.invite==""
 		launch.disabled = not room.balanced()
 		if room.downloading_tunnel: status.text = "Baixando cloudflared pela primeira vez…"
 		elif room.invite!="": status.text = "Envie o convite aos amigos." if room.total<2 else "Escolha os times e inicie a partida."
 		else: status.text = "Abrindo túnel…"
-	else: status.text = "Aguardando o anfitrião iniciar a partida."
+	else:
+		status.text = "Aguardando o anfitrião iniciar a partida."
+		if is_instance_valid(bump_status): bump_status.text = "Esbarrão   ·   "+BUMP_MODES[room.bump]
 	if room.total>=2 and not room.balanced(): status.text = "Forme dois times com 1 a 4 jogadores cada."
 	var me := room.my_slot
 	if not room.host and room.nominee>=0:
@@ -683,7 +700,7 @@ func play(total: int, seat: int, goals: int):
 	game.seat = seat
 	game.limit = goals
 	game.skin = room.skin if room else skin
-	game.bump = room.bump if room else true
+	game.bump = room.bump if room else 0
 	game.room = room
 	game.leave_match.connect(home)
 	game.visuals = choices.duplicate()

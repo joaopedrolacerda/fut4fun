@@ -277,13 +277,19 @@ func run():
 	assert(game.cam.position.x < game.players[0].position.x)
 	game._input(cam_key)
 	assert(not game.player_cam)
-	game.bump = false
+	game.bump = 1
+	game.teams = [0,0]
 	game.players[0].position = Vector3.ZERO
 	game.players[1].position = Vector3(0.4,0,0)
 	var no_bump_moves: Array[Vector3] = [Vector3.RIGHT,Vector3.LEFT]
 	game.collide_players(no_bump_moves)
 	assert(is_equal_approx(game.players[0].position.x,0.0) and is_equal_approx(game.players[1].position.x,0.4))
-	game.bump = true
+	game.teams = [0,1]
+	game.bump = 2
+	game.running = [1.0,1.0]
+	game.collide_players(no_bump_moves)
+	assert(game.down==[0.0,0.0] and game.players[0].position.x<0.0)
+	game.bump = 0
 	game.crowd.background.stop()
 	game.queue_free()
 	await create_timer(0.25).timeout

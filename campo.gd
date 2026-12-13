@@ -48,7 +48,7 @@ var stride := [0.0,0.0]
 var pause_time := 0.0
 var finished := false
 var paused := false
-var bump := true
+var bump := 0
 var sound_hint: Label
 var board: Label
 var banner: Label
@@ -619,30 +619,32 @@ func _input(event):
 			banner.text = "PAUSA    •    ESC volta    /    R reinicia"
 
 func collide_players(moves: Array[Vector3]):
-	if not bump: return
 	for left in count:
 		for right in range(left+1,count):
 			resolve_pair(moves,left,right)
 
 func resolve_pair(moves: Array[Vector3], left: int, right: int):
+	if bump==1 and teams[left]==teams[right]: return
 	var gap := players[right].position-players[left].position
-	if (players[left].position.y>0.55 and tackle[right]>0.16) or (players[right].position.y>0.55 and tackle[left]>0.16): return
+	if absf(gap.y)>0.65: return
 	gap.y = 0
 	var distance := gap.length()
 	if distance>=1.18: return
 	var normal := gap/distance if distance>0.001 else Vector3.RIGHT
-	var correction := normal*(1.18-distance)*0.5
-	players[left].position -= correction
-	players[right].position += correction
+	if bump!=2 or teams[left]!=teams[right]:
+		var correction := normal*(1.18-distance)*0.5
+		players[left].position -= correction
+		players[right].position += correction
 	var pair := Vector2i(left,right)
 	if pair_locks.get(pair,0.0)>0 or down[left]>0 or down[right]>0: return
-	var from_left: bool = sliding(left) and facing[left].dot(normal)>0.45
-	var from_right: bool = sliding(right) and facing[right].dot(-normal)>0.45
+	var from_left: bool = sliding(left) and facing[left].dot(normal)>0.45 and (bump==0 or teams[left]!=teams[right])
+	var from_right: bool = sliding(right) and facing[right].dot(-normal)>0.45 and (bump==0 or teams[left]!=teams[right])
 	if from_left or from_right:
 		if from_left: knock_down(right,normal,9)
 		if from_right: knock_down(left,-normal,9)
 		pair_locks[pair] = FALL_TIME+0.55
 		return
+	if bump==2: return
 	# Só a velocidade de aproximação conta, não a corrida paralela.
 	var a: float = moves[left].dot(normal)*pace[left]*running[left]
 	var b: float = -moves[right].dot(normal)*pace[right]*running[right]

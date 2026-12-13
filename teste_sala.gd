@@ -46,12 +46,12 @@ func run():
 	assert((rejected or extra.retry_at>0) and server.total==8)
 	extra.queue_free()
 	server.rename_teams("Tubarões","Leões")
-	server.set_bump(false)
+	server.set_bump(1)
 	await create_timer(0.1).timeout
 	clients[0].profile("Duda",0,8)
 	server.profile("Bia",1,11)
 	await create_timer(0.15).timeout
-	assert(server.balanced() and server.nicks.has("Duda") and not clients[0].bump)
+	assert(server.balanced() and server.nicks.has("Duda") and clients[0].bump==1)
 	server.start_game()
 	for tick in 180:
 		await process_frame
