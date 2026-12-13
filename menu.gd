@@ -569,7 +569,9 @@ func refresh():
 		code.text = room.invite
 		copy_button.disabled = room.invite==""
 		launch.disabled = not room.balanced()
-		if room.invite!="": status.text = "Envie o convite aos amigos." if room.total<2 else "Escolha os times e inicie a partida."
+		if room.downloading_tunnel: status.text = "Baixando cloudflared pela primeira vez…"
+		elif room.invite!="": status.text = "Envie o convite aos amigos." if room.total<2 else "Escolha os times e inicie a partida."
+		else: status.text = "Abrindo túnel…"
 	else: status.text = "Aguardando o anfitrião iniciar a partida."
 	if room.total>=2 and not room.balanced(): status.text = "Forme dois times com 1 a 4 jogadores cada."
 	var me := room.my_slot

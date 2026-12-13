@@ -263,16 +263,19 @@ func run():
 	key.pressed = true
 	game._input(key)
 	assert(not game.finished and game.score==[0,0])
-	var ctrl := InputEventKey.new()
-	ctrl.keycode = KEY_CTRL
-	ctrl.pressed = true
+	var cam_key := InputEventKey.new()
+	cam_key.keycode = KEY_Q
+	cam_key.pressed = true
 	assert(not game.player_cam)
-	game._input(ctrl)
+	game._input(cam_key)
 	assert(game.player_cam)
+	game.view_direction = Vector3.RIGHT
 	game.facing[0] = Vector3.BACK
+	game.players[0].position = Vector3(4,0,3)
 	game.follow(0.2,true)
-	assert(game.cam.position.z < game.players[0].position.z)
-	game._input(ctrl)
+	assert(game.view_direction.is_equal_approx(Vector3.RIGHT))
+	assert(game.cam.position.x < game.players[0].position.x)
+	game._input(cam_key)
 	assert(not game.player_cam)
 	game.crowd.background.stop()
 	game.queue_free()

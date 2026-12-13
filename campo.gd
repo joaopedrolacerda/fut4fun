@@ -205,13 +205,14 @@ func follow(dt: float, snap := false):
 	var pointer := (cursor/get_viewport().get_visible_rect().size*2-Vector2.ONE).clamp(-Vector2.ONE,Vector2.ONE)
 	look_offset = look_offset.lerp(pointer if mouse_down else Vector2.ZERO,blend)
 	if player_cam:
-		var yaw := view_direction.signed_angle_to(facing[seat],Vector3.UP)
-		var turn := clampf(yaw*(1-exp(-7*dt)),-4.5*dt,4.5*dt)
+		var base_dir := Vector3.RIGHT if teams[seat]==0 else Vector3.LEFT
+		var yaw := view_direction.signed_angle_to(base_dir,Vector3.UP)
+		var turn := clampf(yaw*(1-exp(-9*dt)),-5.5*dt,5.5*dt)
 		view_direction = view_direction.rotated(Vector3.UP,turn).normalized()
 		var forward := view_direction.rotated(Vector3.UP,-look_offset.x*0.43)
-		var desired := p-forward*6.2+Vector3.UP*4.8+forward.cross(Vector3.UP)*1.2
+		var desired := p-forward*6.2+Vector3.UP*5.4+forward.cross(Vector3.UP)*1.2
 		cam.position = desired if snap else cam.position.lerp(desired,1-exp(-14*dt))
-		cam.look_at(p+forward*(5.0-look_offset.y*1.9)+Vector3.UP*1.1)
+		cam.look_at(p+forward*(4.5-look_offset.y*1.9)+Vector3.UP*0.9)
 		return
 	var focus := aim_blend*(1-zoom)
 	var goal_dir := Vector3((HALF_LENGTH if teams[seat]==0 else -HALF_LENGTH)-p.x,0,-p.z).normalized()
@@ -293,7 +294,7 @@ func _ready():
 	mouse_prefs.load("user://mouse.cfg")
 	confined = mouse_prefs.get_value("mouse","confined",false)
 	mouse_hint = caption(layer,Vector2(1070,69),Vector2(190,34),"",WHITE,15)
-	cam_hint = caption(layer,Vector2(1070,108),Vector2(190,34),"Ctrl  •  Câmera: Bola",WHITE,15)
+	cam_hint = caption(layer,Vector2(1070,108),Vector2(190,34),"Q  •  Câmera: Bola",WHITE,15)
 	layer.add_child(reticle)
 	reticle.hide()
 	caption(layer,Vector2(20,22),Vector2(206,42),team_names[0],Color("76c5ff"),17)
@@ -529,9 +530,9 @@ func _input(event):
 			mouse_high = event.ctrl_pressed
 		mouse_down = event.pressed
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_CTRL and not mouse_down and not Input.is_physical_key_pressed(KEY_ENTER):
+		if event.keycode == KEY_Q:
 			player_cam = not player_cam
-			cam_hint.text = "Ctrl  •  Câmera: Jogador" if player_cam else "Ctrl  •  Câmera: Bola"
+			cam_hint.text = "Q  •  Câmera: Jogador" if player_cam else "Q  •  Câmera: Bola"
 		elif event.keycode == KEY_M:
 			crowd.toggle_sound()
 			sound_hint.text = "M  •  Ativar torcida" if crowd.muted else "M  •  Silenciar torcida"

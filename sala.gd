@@ -8,6 +8,7 @@ signal interrupted
 
 const PROTOCOL := "N"
 const MAX_PLAYERS := 8
+const CLOUDFLARED_URL := "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe"
 var skin := 0
 var listener := TCPServer.new()
 var visual_count := preload("res://arena.gd").ROSTER.size()
@@ -33,6 +34,8 @@ var registered := 0
 var port := 0
 var check_time := 0
 var last_ping := 0
+var downloading_tunnel := false
+var tunnel_fetcher: HTTPRequest
 
 static func private_address(ip: String) -> bool:
 	if not ip.is_valid_ip_address() or ":" in ip: return false
@@ -55,16 +58,62 @@ func open_room(goals: int, online := true, bind_ip := "127.0.0.1"):
 	if not online:
 		invite = "ws://%s:%d#%s" % [bind_ip,port,secret]
 		return
-	var exe := "cloudflared"
+	var exe := find_cloudflared()
+	if exe!="":
+		start_tunnel(exe)
+	else:
+		download_cloudflared()
+
+static func find_cloudflared() -> String:
+	var local := ProjectSettings.globalize_path("user://cloudflared.exe")
+	if FileAccess.file_exists(local): return local
+	var bundled := OS.get_executable_path().get_base_dir().path_join("cloudflared.exe")
+	if FileAccess.file_exists(bundled): return bundled
 	for folder in ["ProgramFiles(x86)","ProgramFiles","LOCALAPPDATA"]:
 		var path := OS.get_environment(folder).path_join("cloudflared/cloudflared.exe")
-		if FileAccess.file_exists(path):
-			exe = path
-			break
+		if FileAccess.file_exists(path): return path
+	if OS.execute("where",["cloudflared"])==0: return "cloudflared"
+	return ""
+
+func start_tunnel(exe: String):
 	logfile = ProjectSettings.globalize_path("user://sala-%s.log" % Time.get_ticks_usec())
 	tunnel = OS.create_process(exe,["tunnel","--no-autoupdate","--logfile",logfile,"--url","http://127.0.0.1:%d" % port],false)
 	deadline = Time.get_ticks_msec()+45000
-	if tunnel<=0: failed.emit("Instale o cloudflared para criar uma sala online.")
+	if tunnel<=0: failed.emit("Não foi possível iniciar o cloudflared.")
+
+func download_cloudflared():
+	downloading_tunnel = true
+	var tmp := ProjectSettings.globalize_path("user://cloudflared.exe.tmp")
+	var final := ProjectSettings.globalize_path("user://cloudflared.exe")
+	if FileAccess.file_exists(tmp): DirAccess.remove_absolute(tmp)
+	tunnel_fetcher = HTTPRequest.new()
+	tunnel_fetcher.timeout = 90.0
+	tunnel_fetcher.max_redirects = 5
+	tunnel_fetcher.use_threads = true
+	tunnel_fetcher.download_file = tmp
+	add_child(tunnel_fetcher)
+	tunnel_fetcher.request_completed.connect(func(result: int, code: int, _headers: PackedStringArray, _body: PackedByteArray):
+		downloading_tunnel = false
+		if is_instance_valid(tunnel_fetcher):
+			tunnel_fetcher.queue_free()
+			tunnel_fetcher = null
+		var ok := result==HTTPRequest.RESULT_SUCCESS and code==200 and FileAccess.file_exists(tmp)
+		if ok:
+			var f := FileAccess.open(tmp,FileAccess.READ)
+			ok = f!=null and f.get_length()>=5000000
+		if ok and DirAccess.rename_absolute(tmp,final)==OK:
+			changed.emit()
+			start_tunnel(final)
+		else:
+			if FileAccess.file_exists(tmp): DirAccess.remove_absolute(tmp)
+			failed.emit("Não foi possível baixar o cloudflared. Verifique sua conexão."))
+	changed.emit()
+	if tunnel_fetcher.request(CLOUDFLARED_URL,PackedStringArray(["User-Agent: Fut4Fun"]))!=OK:
+		downloading_tunnel = false
+		tunnel_fetcher.queue_free()
+		tunnel_fetcher = null
+		if FileAccess.file_exists(tmp): DirAccess.remove_absolute(tmp)
+		failed.emit("Não foi possível iniciar o download do cloudflared.")
 
 func read_tunnel():
 	if tunnel<=0 or Time.get_ticks_msec()<check_time: return
@@ -395,6 +444,7 @@ func _process(_dt):
 			failed.emit("Confira a versão dos jogadores, o convite e as vagas da sala.")
 
 func _exit_tree():
+	if is_instance_valid(tunnel_fetcher): tunnel_fetcher.cancel_request()
 	listener.stop()
 	for peer in guests: peer.close()
 	if client: client.close()
