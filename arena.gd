@@ -1,7 +1,7 @@
 extends Node3D
 
-const HALF_LENGTH := 33.0
-const HALF_WIDTH := 20.0
+const HALF_LENGTH := 36.0
+const HALF_WIDTH := 22.0
 const WHITE = Color("f8fff1")
 const DARK = Color("11233b")
 const KITS = [Color("2086ff"), Color("ff4938")]
@@ -95,8 +95,8 @@ func stands(s: int):
 		var h := 0.5+row*0.63
 		box(self,Vector3(0,h/2-0.1,(HALF_WIDTH+2+row)*s),Vector3(2*HALF_LENGTH+10,h,1),DARK)
 		box(self,Vector3((HALF_LENGTH+3.5+row)*s,h/2-0.1,0),Vector3(1,h,2*HALF_WIDTH+3),DARK)
-	for j in 30:
-		box(self,Vector3((j-14.5)*2.45,0.18,(HALF_WIDTH+1.28)*s),Vector3(2.39,0.58,0.18),[DARK,Color("9feb56"),DARK,Color("4757cf")][j%4])
+	for j in 32:
+		box(self,Vector3((j-15.5)*2.45,0.18,(HALF_WIDTH+1.28)*s),Vector3(2.39,0.58,0.18),[DARK,Color("9feb56"),DARK,Color("4757cf")][j%4])
 
 var round_mesh := SphereMesh.new()
 var body_mesh := CapsuleMesh.new()

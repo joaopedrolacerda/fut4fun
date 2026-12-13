@@ -6,6 +6,8 @@ signal started(total: int, seat: int, limit: int)
 signal received(seat: int, values: PackedFloat32Array)
 signal interrupted
 
+# O formato com carrinhos usa 9 valores de entrada e 15 por jogador.
+const PROTOCOL := "T"
 var listener := TCPServer.new()
 var visual_count := preload("res://arena.gd").ROSTER.size()
 var visual := 0
@@ -251,7 +253,7 @@ func accept_guests():
 		elif peer.get_available_packet_count()>0:
 			var auth: PackedByteArray = peer.get_packet()
 			waiting.erase(peer)
-			if not playing and guests.size()<3 and auth.size()>=35 and auth.size()<=100 and auth[34]==58 and auth.slice(0,32)==secret.to_utf8_buffer():
+			if not playing and guests.size()<3 and auth.size()>=35 and auth.size()<=100 and auth[34]==PROTOCOL.unicode_at(0) and auth.slice(0,32)==secret.to_utf8_buffer():
 				var id := auth.slice(32,34).get_string_from_ascii().to_int()
 				visuals.append(clampi(id,0,visual_count-1))
 				nicks.append(clean(auth.slice(35).get_string_from_utf8(),"P%d" % (total+1)))
@@ -265,7 +267,7 @@ func poll_peer(peer: WebSocketPeer, seat: int):
 	peer.poll()
 	if peer.get_ready_state()!=WebSocketPeer.STATE_OPEN: return
 	if not host and not sent:
-		peer.send_text(secret+("%02d:" % visual)+nick)
+		peer.send_text(secret+("%02d" % visual)+PROTOCOL+nick)
 		sent = true
 	for j in mini(32,peer.get_available_packet_count()):
 		var packet := peer.get_packet()
@@ -307,7 +309,7 @@ func _process(_dt):
 			if Time.get_ticks_msec()>=retry_at: dial()
 			return
 		if client.get_ready_state()>=WebSocketPeer.STATE_CLOSING or Time.get_ticks_msec()>deadline:
-			failed.emit("Sala cheia, iniciada, encerrada ou convite inválido.")
+			failed.emit("Confira a versão dos jogadores, o convite e as vagas da sala.")
 
 func _exit_tree():
 	listener.stop()

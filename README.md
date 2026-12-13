@@ -12,6 +12,8 @@ Escolha seu personagem no Vestiário. No menu, clique no modo para alternar entr
 
 - **WASD** movimenta o jogador. Segure o botão esquerdo do mouse para carregar a força, mire e solte para chutar. Use **Shift** para acelerar enquanto houver energia. Segure **Ctrl** ao soltar para levantar a bola.
 - **Setas** e **Enter** controlam o segundo jogador no teclado compartilhado. Ele acelera com **0 do teclado numérico**.
+- **Botão direito** dá um carrinho na direção do movimento. Custa 25% da energia e tem recarga de 4,5 segundos. P2 usa a tecla decimal do teclado numérico.
+- **F2** prende ou solta o cursor durante a partida. A opção também fica no menu e é salva neste computador.
 - **M** ativa ou silencia a torcida. **F1** volta ao menu e encerra a sala se você for o anfitrião.
 
 ## Jogar em rede

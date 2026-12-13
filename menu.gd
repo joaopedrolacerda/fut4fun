@@ -202,6 +202,20 @@ func home(message := ""):
 	update_badge.reparent(layer)
 	update_badge.position = Vector2(866,30)
 	update_badge.size = Vector2(380,54)
+	var lock := CheckButton.new()
+	var prefs := ConfigFile.new()
+	prefs.load("user://mouse.cfg")
+	lock.button_pressed = prefs.get_value("mouse","confined",false)
+	lock.text = "Prender mouse ao jogar   ·   F2"
+	lock.add_theme_font_size_override("font_size",18)
+	for state in ["normal","pressed","hover","hover_pressed","focus"]:
+		lock.add_theme_stylebox_override(state,style(INK))
+	lock.position = Vector2(866,706)
+	lock.size = Vector2(380,50)
+	lock.toggled.connect(func(active):
+		prefs.set_value("mouse","confined",active)
+		prefs.save("user://mouse.cfg"))
+	layer.add_child(lock)
 	refresh_updates()
 
 func refresh_updates():

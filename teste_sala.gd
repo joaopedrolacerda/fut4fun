@@ -66,12 +66,18 @@ func run():
 		for k in 4: assert(game.players[k].get_meta("visual")==server.visuals[k])
 		if game!=host:
 			game.set_physics_process(false)
-			game.room.send_values(PackedFloat32Array([1,0,0,-1,1,0,0,1]))
+			game.room.send_values(PackedFloat32Array([1,0,0,-1,1,0,0,1,0]))
 	await create_timer(0.18).timeout
 	assert(host.energy[3]<1 and host.pace[3]==host.FAST)
 	for i in range(1,4):
-		assert(games[i].snapshot.size()==62)
+		assert(games[i].snapshot.size()==70)
 		games[i].network_tick(0.05)
+	games[1].requested[games[1].seat] = true
+	games[1].network_tick(0.01)
+	await create_timer(0.16).timeout
+	var k = games[1].seat
+	assert(host.tackle[k]>0 and host.recharge[k]>4)
+	assert(games[2].tackle[k]>0 and games[2].recharge[k]>4)
 	host.goal(0)
 	await create_timer(0.15).timeout
 	for game in games: assert(game.finished and game.score[0]==1)

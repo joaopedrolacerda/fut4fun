@@ -89,6 +89,38 @@ func test_collisions(game):
 			assert(game.players[0].get_node("Body").transform==Transform3D.IDENTITY)
 	game.kickoff()
 
+func test_tackle(game):
+	game.kickoff()
+	game.players[0].position = Vector3(-2.6,0,0)
+	game.players[1].position = Vector3(1,0,0)
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_RIGHT
+	click.pressed = true
+	game._input(click)
+	for tick in 28: game._physics_process(1.0/120)
+	assert(game.connected[0] and game.down[1]>0 and game.ball.position.x<0)
+	assert(game.energy[0]==0.75 and game.recharge[0]>4)
+	for tick in 55: game._physics_process(1.0/120)
+	assert(game.tackle[0]==0 and game.players[0].position.x<2.2)
+	game._input(click)
+	game._physics_process(1.0/120)
+	assert(game.tackle[0]==0)
+	for tick in 500: game._physics_process(1.0/120)
+	assert(game.recharge[0]==0)
+	game.energy[0]=0.15
+	game.begin_tackle(0,Vector3.LEFT)
+	assert(game.tackle[0]==0)
+	game.energy[0]=1
+	game.begin_tackle(0,Vector3.LEFT)
+	assert(game.tackle[0]>0 and game.facing[0]==Vector3.LEFT)
+	game.kickoff()
+	game.players[0].position = Vector3(-2.6,0,0)
+	game._input(click)
+	for tick in 16: game._physics_process(1.0/120)
+	assert(game.connected[0] and game.velocity.x>15)
+	game.impacts.kick.stop()
+	game.kickoff()
+
 func run():
 	var game = load("res://campo.tscn").instantiate()
 	root.add_child(game)
@@ -104,6 +136,7 @@ func run():
 	assert(game.energy[0]==1 and not game.tired[0])
 	game.sprint(0,true,0.1)
 	assert(game.pace[0]>game.NORMAL)
+	test_tackle(game)
 	test_collisions(game)
 	test_aim_camera(game)
 	game.touch(0,Vector3.ZERO,1.0,false)
@@ -198,5 +231,5 @@ func run():
 	game.crowd.background.stop()
 	game.queue_free()
 	await create_timer(0.25).timeout
-	print("OK: colisoes, chute, poste, travessao, torcida, som, mouse, corrida, contato, camera unica, carga, gols, chute alto, trave, vitoria e reinicio")
+	print("OK: carrinho, colisoes, chute, poste, travessao, torcida, som, mouse, corrida, contato, camera unica, carga, gols, chute alto, trave, vitoria e reinicio")
 	quit()
