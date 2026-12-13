@@ -70,7 +70,7 @@ func run():
 	await create_timer(0.18).timeout
 	assert(host.energy[3]<1 and host.pace[3]==host.FAST)
 	for i in range(1,8):
-		assert(games[i].snapshot.size()==10+8*16)
+		assert(games[i].snapshot.size()==10+8*19)
 		games[i].network_tick(0.05)
 	games[2].jump_requested[games[2].seat] = true
 	games[2].network_tick(0.01)

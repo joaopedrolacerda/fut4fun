@@ -83,7 +83,14 @@ const COST := 0.20
 const SPRINT_SECONDS := 6.0
 const JUMP_TIME := 0.64
 const JUMP_HEIGHT := 1.05
-const PLAYER_FIELDS := 16
+const PLAYER_FIELDS := 19
+var shots := [0]
+var saves := [0]
+var goals_scored := [0]
+var last_team_touch := [-1,-1]
+var shot_danger_team := -1
+var shot_danger_time := 0.0
+var stats_label: Label
 var jump_requested := [false,false,false,false]
 var jump_timer := [0.0,0.0,0.0,0.0]
 var tackle := [0.0,0.0,0.0,0.0]
@@ -167,6 +174,61 @@ func tackle_ball(i: int):
 	velocity = facing[i]*16.0+Vector3.UP*2.0
 	impacts.shoot(0.42)
 	connected[i] = true
+	record_touch(i)
+
+func record_touch(i: int):
+	last_team_touch[teams[i]] = i
+	if shot_danger_time>0 and shot_danger_team>=0 and teams[i]!=shot_danger_team:
+		var defend_x := -HALF_LENGTH if teams[i]==0 else HALF_LENGTH
+		if absf(ball.position.x-defend_x)<14.0:
+			saves[i] += 1
+			shot_danger_time = 0.0
+
+func reset_stats():
+	for i in count:
+		shots[i] = 0
+		saves[i] = 0
+		goals_scored[i] = 0
+
+func player_name(i: int) -> String:
+	if room and i<room.nicks.size(): return room.nicks[i]
+	return "Jogador %d" % (i+1)
+
+func show_stats():
+	var team_shots := [0,0]
+	var team_saves := [0,0]
+	var top_goals := 0
+	var top_saves := 0
+	for i in count:
+		team_shots[teams[i]] += shots[i]
+		team_saves[teams[i]] += saves[i]
+		if goals_scored[i]>top_goals: top_goals = goals_scored[i]
+		if saves[i]>top_saves: top_saves = saves[i]
+	var scorers := PackedStringArray()
+	var keepers := PackedStringArray()
+	for i in count:
+		if top_goals>0 and goals_scored[i]==top_goals: scorers.append(player_name(i))
+		if top_saves>0 and saves[i]==top_saves: keepers.append(player_name(i))
+	var lines := PackedStringArray([
+		"CHUTES PRO GOL:   %s %d  ×  %d %s" % [team_names[0],team_shots[0],team_shots[1],team_names[1]],
+		"DEFESAS:   %s %d  ×  %d %s" % [team_names[0],team_saves[0],team_saves[1],team_names[1]],
+		"ARTILHEIRO:   %s (%d gol%s)" % [", ".join(scorers),top_goals,"" if top_goals==1 else "s"] if top_goals>0 else "ARTILHEIRO:   Nenhum gol",
+	])
+	if top_saves>0:
+		lines.append("PAREDÃO:   %s (%d defesa%s)" % [", ".join(keepers),top_saves,"" if top_saves==1 else "s"])
+	var details := PackedStringArray()
+	for i in count:
+		details.append("%s (%dG · %dC · %dD)" % [player_name(i),goals_scored[i],shots[i],saves[i]])
+	if count<=4:
+		lines.append("   |   ".join(details))
+	else:
+		var half := ceili(count/2.0)
+		lines.append("   |   ".join(details.slice(0,half)))
+		lines.append("   |   ".join(details.slice(half)))
+	banner.position.y = 148
+	return_button.position.y = 488
+	stats_label.text = "\n".join(lines)
+	stats_label.show()
 
 func setup_view(layer: CanvasLayer):
 	get_viewport().msaa_3d = Viewport.MSAA_2X
@@ -270,7 +332,7 @@ func _ready():
 		team_names = room.team_names.duplicate()
 	add_child(impacts)
 	build()
-	for values in [teams,visuals,pace,energy,tired,rest,sprint_input,remote_moves,remote_aim,remote_pressed,last_input,jump_requested,jump_timer,tackle,recharge,requested,connected,facing,cooldown,down,slide,stride,charge,held,pending,windup,high,running,last_power]:
+	for values in [teams,visuals,pace,energy,tired,rest,sprint_input,remote_moves,remote_aim,remote_pressed,last_input,jump_requested,jump_timer,tackle,recharge,requested,connected,facing,cooldown,down,slide,stride,charge,held,pending,windup,high,running,last_power,shots,saves,goals_scored]:
 		while values.size()<count: values.append(values[0])
 	for i in count:
 		var player := athlete(teams[i],room.visuals[i] if room else visuals[i])
@@ -312,6 +374,8 @@ func _ready():
 	if room: mode += "   •   "+room.nicks[seat]
 	caption(layer,Vector2(581,22),Vector2(330,42),mode+"   •   F1 menu",WHITE,16)
 	banner = caption(layer,Vector2(323,312),Vector2(634,85),"",WHITE,24)
+	stats_label = caption(layer,Vector2(283,234),Vector2(714,240),"",Color("dcecff"),17)
+	stats_label.hide()
 	return_button = Button.new()
 	layer.add_child(return_button)
 	return_button.position = Vector2(483,414)
@@ -363,6 +427,12 @@ func sprint(i: int, wanted: bool, dt: float):
 
 func kickoff():
 	return_button.hide()
+	return_button.position.y = 414
+	stats_label.hide()
+	banner.position.y = 312
+	last_team_touch = [-1,-1]
+	shot_danger_team = -1
+	shot_danger_time = 0.0
 	if room: room.ended = false
 	pair_locks.clear()
 	cancel_input()
@@ -538,6 +608,7 @@ func _input(event):
 			sound_hint.text = "M  •  Ativar torcida" if crowd.muted else "M  •  Silenciar torcida"
 		elif event.keycode == KEY_R and (not room or (room.host and finished)):
 			score = [0,0]
+			reset_stats()
 			kickoff()
 		elif event.keycode == KEY_ESCAPE and not room and not finished and pause_time <= 0:
 			cancel_input()
@@ -628,6 +699,7 @@ func _physics_process(dt: float):
 		pause_time -= dt
 		if pause_time <= 0: kickoff()
 		return
+	if shot_danger_time > 0: shot_danger_time = maxf(0.0,shot_danger_time-dt)
 	for pair in pair_locks: pair_locks[pair] = maxf(0,pair_locks[pair]-dt)
 	var moves: Array[Vector3] = []
 	for i in count:
@@ -702,15 +774,23 @@ func touch(i: int, move: Vector3, power: float, lob: bool, direction := Vector3.
 		if direction!=Vector3.ZERO:
 			facing[i] = direction
 			players[i].look_at(players[i].position+direction)
+		record_touch(i)
+		var attack_dir := 1.0 if teams[i]==0 else -1.0
+		if facing[i].x*attack_dir>0.15:
+			shots[i] += 1
+			shot_danger_team = teams[i]
+			shot_danger_time = 2.2
 		velocity = facing[i]*speed+Vector3.UP*lift
 		impacts.shoot(power)
 		last_power[i] = power
 		cooldown[i] = 0.36
 	elif players[i].position.y<=0 and (held[i] or pending[i]>=0) and distance<1.35 and ball.position.y<0.85 and cooldown[i]<=0 and velocity.length()<13:
 		# Amortecer o toque enquanto o jogador escolhe a força.
+		record_touch(i)
 		var target: Vector3 = players[i].position+facing[i]*1.04+facing[i].cross(Vector3.UP)*0.17+Vector3.UP*R
 		velocity = move*pace[i]+(target-ball.position)*10
 	elif distance < 0.96 and cooldown[i]<=0.08:
+		record_touch(i)
 		ball.position += normal*(0.96-distance)
 		var impact: float = (move*pace[i]-velocity).dot(normal)
 		if impact>0:
@@ -754,6 +834,7 @@ func advance_ball(dt: float):
 
 func goal(i: int):
 	crowd.celebrate()
+	if last_team_touch[i]>=0: goals_scored[last_team_touch[i]] += 1
 	score[i] += 1
 	board.text = "%d   ×   %d" % score
 	finished = limit>0 and score[i]>=limit
@@ -764,6 +845,8 @@ func goal(i: int):
 	mouse_mode()
 	if room: room.ended = finished
 	banner.text = team+" VENCEU!   •   R reinicia" if finished else "GOL DO "+team+"!"
+	if finished: show_stats()
+	else: stats_label.hide()
 
 func movement(keys: Array) -> Vector3:
 	var move := Vector3(
@@ -780,7 +863,7 @@ func network_tick(dt: float):
 		var data := PackedFloat32Array([b.x,b.y,b.z,score[0],score[1],pause_time,int(finished),frame_id,frame_speed,int(frame_bar)])
 		for i in count:
 			var p := players[i]
-			data.append_array(PackedFloat32Array([p.position.x,p.position.z,p.rotation.y,running[i],down[i],cooldown[i],last_power[i],charge[i],windup[i],pending[i],energy[i],pace[i],int(tired[i]),tackle[i],recharge[i],p.position.y]))
+			data.append_array(PackedFloat32Array([p.position.x,p.position.z,p.rotation.y,running[i],down[i],cooldown[i],last_power[i],charge[i],windup[i],pending[i],energy[i],pace[i],int(tired[i]),tackle[i],recharge[i],p.position.y,shots[i],saves[i],goals_scored[i]]))
 		room.send_values(data)
 		return
 	var move := movement(KEYS[0])
@@ -869,6 +952,11 @@ func receive_packet(slot: int, data: PackedFloat32Array):
 		tired[i] = data[idx+12]>0
 		tackle[i] = clampf(data[idx+13],0,TACKLE_TIME)
 		recharge[i] = clampf(data[idx+14],0,RELOAD)
+		shots[i] = int(data[idx+16])
+		saves[i] = int(data[idx+17])
+		goals_scored[i] = int(data[idx+18])
 		tackle_status(i)
 		show_energy(i)
+	if finished: show_stats()
+	else: stats_label.hide()
 	snapshot = data

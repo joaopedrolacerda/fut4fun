@@ -14,6 +14,7 @@ var panel: VBoxContainer
 var mode := 0
 var skin := 0
 var skin_button: Button
+var volume := 1.0
 var choices := [0,1]
 var models: Array[Node3D] = []
 var ball_preview: Node3D
@@ -35,6 +36,10 @@ func _ready():
 	get_tree().auto_accept_quit = false
 	add_child(updates)
 	updates.changed.connect(refresh_updates)
+	var audio_prefs := ConfigFile.new()
+	if audio_prefs.load("user://audio.cfg")==OK:
+		volume = clampf(float(audio_prefs.get_value("audio","volume",1.0)),0.0,1.0)
+	apply_volume(volume)
 	var prefs := ConfigFile.new()
 	if prefs.load("user://elenco.cfg")==OK:
 		skin = clampi(int(prefs.get_value("arena","skin",0)),0,Pitch.SKINS.size()-1)
@@ -234,7 +239,37 @@ func home(message := ""):
 	skin_button.reparent(layer)
 	skin_button.position = Vector2(866,640)
 	skin_button.size = Vector2(380,54)
+	var sound_box := PanelContainer.new()
+	sound_box.position = Vector2(866,568)
+	sound_box.size = Vector2(380,62)
+	sound_box.add_theme_stylebox_override("panel",style(INK))
+	var sound_row := VBoxContainer.new()
+	sound_row.add_theme_constant_override("separation",4)
+	sound_box.add_child(sound_row)
+	var sound_label := Label.new()
+	sound_label.text = "Som   ·   %d%%" % roundi(volume*100)
+	sound_label.add_theme_font_size_override("font_size",16)
+	sound_label.add_theme_color_override("font_color",Pitch.WHITE)
+	sound_row.add_child(sound_label)
+	var slider := HSlider.new()
+	slider.min_value = 0.0
+	slider.max_value = 1.0
+	slider.step = 0.05
+	slider.value = volume
+	slider.value_changed.connect(func(v: float):
+		volume = v
+		apply_volume(v)
+		sound_label.text = "Som   ·   %d%%" % roundi(v*100)
+		var ap := ConfigFile.new()
+		ap.set_value("audio","volume",v)
+		ap.save("user://audio.cfg"))
+	sound_row.add_child(slider)
+	layer.add_child(sound_box)
 	refresh_updates()
+
+func apply_volume(v: float):
+	AudioServer.set_bus_volume_db(0,linear_to_db(maxf(v,0.0001)))
+	AudioServer.set_bus_mute(0,v<=0.001)
 
 func cycle_skin():
 	skin = (skin+1)%Pitch.SKINS.size()

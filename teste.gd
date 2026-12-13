@@ -251,7 +251,7 @@ func run():
 	assert(game.velocity.x>0 and game.impacts.frame.playing)
 	assert(game.impacts.frame.pitch_scale<post_pitch)
 	for i in 4: game.goal(0)
-	assert(game.finished)
+	assert(game.finished and game.stats_label.visible and "CHUTES PRO GOL" in game.stats_label.text)
 	assert(game.crowd.background.playing and game.crowd.roar.playing)
 	assert(game.crowd.excitement==1)
 	game.crowd.toggle_sound()
