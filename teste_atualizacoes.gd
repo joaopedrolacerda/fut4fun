@@ -11,6 +11,8 @@ func run():
 	assert(not Updates.newer("v1.2","1.2.0"))
 	assert(not Updates.newer("v1.0.0-beta","0.1.0"))
 	assert(not Updates.newer("v0.1.0","0.1.1"))
+	assert(Updates.valid_updater(FileAccess.get_file_as_bytes("res://Atualizador.bin")))
+	assert(not Updates.valid_updater(PackedByteArray([0,0,0,0])))
 	var menu = preload("res://menu.tscn").instantiate()
 	root.add_child(menu)
 	var api = menu.updates

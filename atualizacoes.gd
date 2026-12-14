@@ -8,11 +8,15 @@ var message := ""
 var checking := false
 var release_url := ""
 
+var updater_bytes := PackedByteArray()
+
 func _ready():
 	timeout = 9.0
 	body_size_limit = 1024*1024
 	max_redirects = 2
 	request_completed.connect(completed)
+	if FileAccess.file_exists("res://Atualizador.bin"):
+		updater_bytes = FileAccess.get_file_as_bytes("res://Atualizador.bin")
 
 func valid_repo() -> bool:
 	var pattern := RegEx.new()
@@ -121,8 +125,11 @@ func select_asset(data: Dictionary, tag: String):
 		size = length
 		return
 
+static func valid_updater(bytes: PackedByteArray) -> bool:
+	return bytes.size()>=4096 and bytes[0]==0x4D and bytes[1]==0x5A
+
 func can_install() -> bool:
-	return OS.has_feature("windows") and OS.has_feature("template") and OS.get_executable_path().get_file().to_lower()=="fut4fun.exe" and asset_url!="" and FileAccess.file_exists("res://Atualizador.bin")
+	return OS.has_feature("windows") and OS.has_feature("template") and OS.get_executable_path().get_file().to_lower()=="fut4fun.exe" and asset_url!="" and valid_updater(updater_bytes)
 
 func install():
 	if checking or installing or not can_install(): return
@@ -157,11 +164,14 @@ func downloaded(result: int, code: int, _headers: PackedStringArray, _body: Pack
 		return
 	message = "Verificando o pacote e preparando a instalação…"
 	changed.emit()
+	if not valid_updater(updater_bytes):
+		abort_install("Não foi possível preparar o atualizador. Feche o jogo e abra o Fut4Fun.exe novamente.")
+		return
 	var file := FileAccess.open(stage.path_join("Atualizador.exe"),FileAccess.WRITE)
 	if not file:
 		abort_install("Não foi possível gravar o atualizador.")
 		return
-	file.store_buffer(FileAccess.get_file_as_bytes("res://Atualizador.bin"))
+	file.store_buffer(updater_bytes)
 	file.close()
 	helper = OS.create_process(stage.path_join("Atualizador.exe"),[str(OS.get_process_id()),digest,latest],false)
 	if helper<=0: abort_install("O Windows não iniciou o atualizador. A versão atual foi mantida.")
